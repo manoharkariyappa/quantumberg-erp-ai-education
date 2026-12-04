@@ -1,0 +1,33 @@
+{
+ "actions": [],
+ "creation": "2026-12-04 16:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["sequence", "question_number", "question_type", "difficulty", "chapter", "marks", "question_text", "model_answer", "marking_rubric", "source_chunks"],
+ "fields": [
+  {"fieldname": "sequence", "fieldtype": "Int", "in_list_view": 1, "label": "Sequence", "non_negative": 1},
+  {"fieldname": "question_number", "fieldtype": "Int", "in_list_view": 1, "label": "Question Number", "non_negative": 1, "reqd": 1},
+  {"default": "Short Answer", "fieldname": "question_type", "fieldtype": "Select", "in_list_view": 1, "label": "Question Type", "options": "MCQ\nMultiple Select\nFill in the Blanks\nTrue or False\nShort Answer\nLong Answer", "reqd": 1},
+  {"default": "Medium", "fieldname": "difficulty", "fieldtype": "Select", "in_list_view": 1, "label": "Difficulty", "options": "Easy\nMedium\nHard", "reqd": 1},
+  {"fieldname": "chapter", "fieldtype": "Data", "in_list_view": 1, "label": "Chapter", "reqd": 1},
+  {"fieldname": "marks", "fieldtype": "Float", "in_list_view": 1, "label": "Marks", "non_negative": 1, "reqd": 1},
+  {"fieldname": "question_text", "fieldtype": "Long Text", "label": "Question Text", "reqd": 1},
+  {"fieldname": "model_answer", "fieldtype": "Long Text", "label": "Model Answer", "reqd": 1},
+  {"fieldname": "marking_rubric", "fieldtype": "Long Text", "label": "Marking Rubric", "reqd": 1},
+  {"description": "Comma-separated references to the syllabus chunks used for grounding.", "fieldname": "source_chunks", "fieldtype": "Small Text", "label": "Source Chunks"}
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-04 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Quantumberg AI",
+ "name": "AI Education Question",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": []
+}

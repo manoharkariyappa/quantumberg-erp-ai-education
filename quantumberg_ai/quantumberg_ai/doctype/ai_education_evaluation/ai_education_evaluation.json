@@ -1,0 +1,43 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-12-04 16:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["answer_sheet", "question_paper", "results_section", "total_marks", "obtained_marks", "percentage", "results_column", "evaluation_status", "overall_feedback", "review_section", "teacher_comments", "reviewed_by", "reviewed_on", "published_on", "items_section", "items"],
+ "fields": [
+  {"fieldname": "answer_sheet", "fieldtype": "Link", "in_list_view": 1, "label": "Answer Sheet", "options": "AI Education Answer Sheet", "reqd": 1, "search_index": 1, "unique": 1},
+  {"fieldname": "question_paper", "fieldtype": "Link", "in_list_view": 1, "label": "Question Paper", "options": "AI Education Question Paper", "reqd": 1},
+  {"fieldname": "results_section", "fieldtype": "Section Break", "label": "AI Result"},
+  {"fieldname": "total_marks", "fieldtype": "Float", "in_list_view": 1, "label": "Total Marks", "non_negative": 1, "read_only": 1},
+  {"fieldname": "obtained_marks", "fieldtype": "Float", "in_list_view": 1, "label": "Obtained Marks", "non_negative": 1, "read_only": 1},
+  {"fieldname": "percentage", "fieldtype": "Float", "in_list_view": 1, "label": "Percentage", "non_negative": 1, "read_only": 1},
+  {"fieldname": "results_column", "fieldtype": "Column Break"},
+  {"default": "Pending Review", "fieldname": "evaluation_status", "fieldtype": "Select", "in_list_view": 1, "label": "Evaluation Status", "options": "Pending Review\nUnder Review\nApproved\nPublished", "reqd": 1},
+  {"fieldname": "overall_feedback", "fieldtype": "Long Text", "label": "Overall Feedback"},
+  {"fieldname": "review_section", "fieldtype": "Section Break", "label": "Teacher Review"},
+  {"fieldname": "teacher_comments", "fieldtype": "Long Text", "label": "Teacher Comments"},
+  {"fieldname": "reviewed_by", "fieldtype": "Link", "label": "Reviewed By", "options": "User", "read_only": 1},
+  {"fieldname": "reviewed_on", "fieldtype": "Datetime", "label": "Reviewed On", "read_only": 1},
+  {"fieldname": "published_on", "fieldtype": "Datetime", "label": "Published On", "read_only": 1},
+  {"fieldname": "items_section", "fieldtype": "Section Break", "label": "Question-wise Evaluation"},
+  {"fieldname": "items", "fieldtype": "Table", "label": "Evaluation Items", "options": "AI Education Evaluation Item"}
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-04 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Quantumberg AI",
+ "name": "AI Education Evaluation",
+ "owner": "Administrator",
+ "permissions": [
+  {"create": 1, "delete": 1, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "write": 1},
+  {"email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "role": "AI Education Teacher", "share": 1, "write": 1},
+  {"create": 1, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "role": "AI Education Reviewer", "share": 1, "write": 1}
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

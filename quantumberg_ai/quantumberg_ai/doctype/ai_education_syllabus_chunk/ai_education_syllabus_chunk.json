@@ -1,0 +1,39 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-12-04 16:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["syllabus", "chunk_index", "content", "page_number", "metadata_section", "class_level", "subject", "chapter", "token_count", "embedding_section", "embedding_json", "embedding_model", "content_hash"],
+ "fields": [
+  {"fieldname": "syllabus", "fieldtype": "Link", "in_list_view": 1, "label": "Syllabus", "options": "AI Education Syllabus", "reqd": 1, "search_index": 1},
+  {"fieldname": "chunk_index", "fieldtype": "Int", "in_list_view": 1, "label": "Chunk Index", "non_negative": 1, "reqd": 1},
+  {"fieldname": "content", "fieldtype": "Long Text", "label": "Content", "reqd": 1},
+  {"fieldname": "page_number", "fieldtype": "Int", "in_list_view": 1, "label": "Page Number", "non_negative": 1},
+  {"fieldname": "metadata_section", "fieldtype": "Section Break", "label": "Source Metadata"},
+  {"fieldname": "class_level", "fieldtype": "Int", "in_list_view": 1, "label": "Class Level", "non_negative": 1},
+  {"fieldname": "subject", "fieldtype": "Data", "in_list_view": 1, "label": "Subject"},
+  {"fieldname": "chapter", "fieldtype": "Data", "in_list_view": 1, "label": "Chapter"},
+  {"fieldname": "token_count", "fieldtype": "Int", "label": "Token Count", "non_negative": 1},
+  {"fieldname": "embedding_section", "fieldtype": "Section Break", "label": "Embedding (MariaDB JSON)"},
+  {"description": "JSON array of floats from gemini-embedding-001. Never exposed through unauthorised endpoints.", "fieldname": "embedding_json", "fieldtype": "Long Text", "label": "Embedding JSON"},
+  {"fieldname": "embedding_model", "fieldtype": "Data", "label": "Embedding Model", "search_index": 1},
+  {"fieldname": "content_hash", "fieldtype": "Data", "label": "Content Hash", "search_index": 1}
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-04 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Quantumberg AI",
+ "name": "AI Education Syllabus Chunk",
+ "owner": "Administrator",
+ "permissions": [
+  {"create": 1, "delete": 1, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "write": 1},
+  {"export": 1, "print": 1, "read": 1, "report": 1, "role": "AI Education Reviewer"}
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": []
+}

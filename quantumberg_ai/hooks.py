@@ -5,6 +5,15 @@ app_description = "Central AI Platform for Quantumberg"
 app_email = "manohar.kariyappa@gmail.com"
 app_license = "mit"
 
+fixtures = [
+	{
+		"dt": "Role",
+		"filters": [
+			["name", "in", ["AI Education Teacher", "AI Education Reviewer"]],
+		],
+	},
+]
+
 # Apps
 # ------------------
 
