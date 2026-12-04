@@ -326,9 +326,11 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 				assessment: docLink("Assessment Plan", row.assessment_plan),
 				course: docLink("Course", row.course),
 				file: fileLink(row.answer_sheet_file),
-				processing: `<span class="qai-status">${escapeHtml(row.processing_status)}</span>`,
+				processing: `<span class="qai-status" title="${escapeHtml(row.processing_error || row.processing_job_id || "")}">${escapeHtml(row.processing_status)}</span>`,
 				evaluation: row.evaluation ? docLink("AI Education Evaluation", row.evaluation) : "—",
-				action: ["Queued", "Processing", "Evaluated"].includes(row.processing_status) ? "—" : `<button class="qai-inline-action" data-action="evaluate-sheet" data-name="${escapeHtml(row.name)}">${__("Start evaluation")}</button>`,
+				action: row.processing_status === "Queued"
+					? `<button class="qai-inline-action" data-action="retry-evaluation" data-name="${escapeHtml(row.name)}">${__("Retry queued job")}</button>`
+					: ["Processing", "Evaluated"].includes(row.processing_status) ? "—" : `<button class="qai-inline-action" data-action="evaluate-sheet" data-name="${escapeHtml(row.name)}">${__("Start evaluation")}</button>`,
 			})))}
 		</section>`;
 	}
@@ -398,6 +400,16 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 		root.find(".qai-inline-action").off("click").on("click", function () {
 			const name = $(this).data("name");
 			const action = $(this).data("action");
+			if (action === "retry-evaluation") {
+				frappe.confirm(
+					__("This submission is still queued. Retry it on the active worker queue? A previously stuck job will safely skip if it starts later."),
+					() => call("start_answer_evaluation", {answer_sheet: name, retry_queued: 1}, () => {
+						showSuccess(__("A fresh evaluation job has been queued"));
+						loadDashboard();
+					}),
+				);
+				return;
+			}
 			const method = {
 				"process-syllabus": "enqueue_syllabus_processing",
 				"extract-paper": "extract_question_paper",
@@ -431,4 +443,9 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 
 	call("get_filter_options", {}, renderFilters);
 	frappe.require("/assets/quantumberg_ai/css/quantumberg_ai_education.css", loadDashboard);
+	const priorRefresh = $(wrapper).data("qai-refresh-interval");
+	if (priorRefresh) clearInterval(priorRefresh);
+	$(wrapper).data("qai-refresh-interval", setInterval(() => {
+		if (frappe.get_route().includes("quantumberg-ai-education")) loadDashboard();
+	}, 12000));
 };

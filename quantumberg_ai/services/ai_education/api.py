@@ -104,10 +104,12 @@ def publish_paper(paper):
 
 
 @frappe.whitelist()
-def process_answer_sheet(answer_sheet):
+def process_answer_sheet(answer_sheet, retry_queued=0):
 	require_teacher()
 	check_doc(frappe.get_doc("AI Education Answer Sheet", answer_sheet), "write")
-	return evaluation_service.enqueue_answer_processing(answer_sheet)
+	return evaluation_service.enqueue_answer_processing(
+		answer_sheet, retry_queued=bool(cint(retry_queued))
+	)
 
 
 @frappe.whitelist()
@@ -335,10 +337,12 @@ def extract_question_paper(paper):
 
 
 @frappe.whitelist()
-def start_answer_evaluation(answer_sheet):
+def start_answer_evaluation(answer_sheet, retry_queued=0):
 	require_teacher()
 	check_doc(frappe.get_doc("AI Education Answer Sheet", answer_sheet), "write")
-	return evaluation_service.enqueue_answer_processing(answer_sheet)
+	return evaluation_service.enqueue_answer_processing(
+		answer_sheet, retry_queued=bool(cint(retry_queued))
+	)
 
 
 @frappe.whitelist()
@@ -406,7 +410,7 @@ def dashboard_data(filters=None):
 	sheets = frappe.get_list(
 		"AI Education Answer Sheet",
 		filters=sheet_filters,
-		fields=["name", "student", "student_name", "assessment_plan", "course", "answer_sheet_file", "processing_status", "evaluation", "creation"],
+		fields=["name", "student", "student_name", "assessment_plan", "course", "answer_sheet_file", "processing_status", "processing_error", "processing_job_id", "evaluation", "creation"],
 		order_by="modified desc",
 		limit_page_length=500,
 	)

@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 import re
+import uuid
 
 import frappe
 from frappe.utils import now
@@ -347,21 +348,54 @@ def process_answer_sheet(sheet_name):
 		raise
 
 
-def enqueue_answer_processing(sheet_name):
+def enqueue_answer_processing(sheet_name, retry_queued=False):
+	"""Queue answer processing on the default worker and support a safe queued-job retry."""
+
 	sheet = frappe.get_doc("AI Education Answer Sheet", sheet_name)
 	sheet.check_permission("write")
 	if sheet.processing_status == "Processing":
 		frappe.throw("This answer sheet is already being processed.")
-	_set_sheet_status(sheet_name, "Queued", processing_error=None)
-	frappe.enqueue(
-		"quantumberg_ai.services.ai_education.evaluation.process_answer_sheet",
-		queue="long",
-		timeout=1500,
-		job_id=f"ai_edu_sheet_{getattr(frappe.local, 'site', 'site')}_{sheet_name}",
-		deduplicate=True,
-		sheet_name=sheet_name,
+	if sheet.processing_status == "Evaluated":
+		return {"status": "already_evaluated", "sheet": sheet_name, "evaluation": sheet.evaluation}
+	if sheet.processing_status == "Queued" and not retry_queued:
+		return {
+			"status": "queued",
+			"sheet": sheet_name,
+			"job_id": sheet.processing_job_id,
+			"message": "This answer sheet is already queued. Use Retry Queued Job if it has not started.",
+		}
+
+	job_id = (
+		f"ai_edu_sheet_retry_{uuid.uuid4().hex}"
+		if retry_queued
+		else f"ai_edu_sheet_{getattr(frappe.local, 'site', 'site')}_{sheet_name}"
 	)
-	return {"status": "queued", "sheet": sheet_name}
+	_set_sheet_status(
+		sheet_name,
+		"Queued",
+		processing_error=None,
+		processing_job_id=job_id,
+	)
+	try:
+		frappe.enqueue(
+			"quantumberg_ai.services.ai_education.evaluation.process_answer_sheet",
+			queue="default",
+			timeout=1500,
+			job_id=job_id,
+			deduplicate=True,
+			sheet_name=sheet_name,
+		)
+	except Exception as exc:
+		message = f"{type(exc).__name__}: {str(exc)[:1500]}"
+		_set_sheet_status(
+			sheet_name,
+			"Failed",
+			processing_error=message,
+			processing_job_id=None,
+		)
+		raise
+
+	return {"status": "queued", "sheet": sheet_name, "job_id": job_id}
 
 
 def apply_teacher_override(item_name, marks, reason="", confirm=False):

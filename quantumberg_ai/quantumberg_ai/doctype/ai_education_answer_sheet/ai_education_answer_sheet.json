@@ -4,7 +4,7 @@
  "creation": "2026-12-04 16:00:00.000000",
  "doctype": "DocType",
  "engine": "InnoDB",
- "field_order": ["details_section", "question_paper", "assessment_plan", "assessment_result", "student", "student_name", "student_roll_number", "details_column", "course", "program", "student_group", "academic_year", "class_level", "subject", "attachment_section", "answer_sheet_file", "processing_status", "processing_error", "evaluation", "processing_column", "anonymous_id", "content_hash", "source_file_name", "extracted_section", "extracted_answer_text", "parsed_answers_json"],
+ "field_order": ["details_section", "question_paper", "assessment_plan", "assessment_result", "student", "student_name", "student_roll_number", "details_column", "course", "program", "student_group", "academic_year", "class_level", "subject", "attachment_section", "answer_sheet_file", "processing_status", "processing_error", "processing_job_id", "evaluation", "processing_column", "anonymous_id", "content_hash", "source_file_name", "extracted_section", "extracted_answer_text", "parsed_answers_json"],
  "fields": [
   {"fieldname": "details_section", "fieldtype": "Section Break", "label": "Answer Sheet"},
   {"fieldname": "question_paper", "fieldtype": "Link", "in_list_view": 1, "label": "Question Paper", "options": "AI Education Question Paper", "reqd": 1, "search_index": 1},
@@ -24,6 +24,7 @@
   {"description": "PDF, scanned PDF, PNG, JPG or WEBP. Private files are recommended.", "fieldname": "answer_sheet_file", "fieldtype": "Attach", "label": "Answer Sheet File", "reqd": 1},
   {"default": "Draft", "fieldname": "processing_status", "fieldtype": "Select", "in_list_view": 1, "label": "Processing Status", "options": "Draft\nQueued\nProcessing\nEvaluated\nFailed", "reqd": 1},
   {"fieldname": "processing_error", "fieldtype": "Long Text", "label": "Processing Error", "read_only": 1},
+  {"description": "RQ job id used to monitor or retry processing.", "fieldname": "processing_job_id", "fieldtype": "Data", "label": "Processing Job ID", "read_only": 1},
   {"fieldname": "evaluation", "fieldtype": "Link", "in_list_view": 1, "label": "Evaluation", "options": "AI Education Evaluation", "read_only": 1},
   {"fieldname": "processing_column", "fieldtype": "Column Break"},
   {"description": "Pseudonymous identifier used in all AI requests. Student name and roll number are never sent.", "fieldname": "anonymous_id", "fieldtype": "Data", "label": "Anonymous ID", "read_only": 1},
