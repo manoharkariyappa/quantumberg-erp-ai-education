@@ -31,7 +31,7 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 		</div>
 	`);
 
-	const state = {filters: {}, tab: "overview", data: {}};
+	const state = {filters: {}, tab: "overview", evaluationMode: "Individual Student", options: {}, resultRoster: [], data: {}};
 	const root = page.main.find(".qai-dashboard");
 	const escapeHtml = (value) => frappe.utils.escape_html(value == null ? "" : String(value));
 	const formatNumber = (value) => Number(value || 0).toLocaleString();
@@ -42,12 +42,15 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 		? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(label || __("Open file"))}</a>`
 		: `<span class="qai-muted">—</span>`;
 
-	function call(method, args, onSuccess) {
+	function call(method, args, onSuccess, onError) {
 		frappe.call({
 			method: `quantumberg_ai.services.ai_education.api.${method}`,
 			args,
 			callback(response) {
 				if (response.message && onSuccess) onSuccess(response.message);
+			},
+			error(response) {
+				if (onError) onError(response);
 			},
 		});
 	}
@@ -106,23 +109,15 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 				createUploadDialog(__("Upload Syllabus"), [
 					{fieldtype: "Link", options: "Course", fieldname: "course", label: __("Course"), reqd: 1},
 					{fieldtype: "Attach", fieldname: "file_url", label: __("Syllabus File"), reqd: 1},
-					{fieldtype: "Data", fieldname: "title", label: __("Title")},
-					{fieldtype: "Link", options: "Academic Year", fieldname: "academic_year", label: __("Academic Year")},
-					{fieldtype: "Int", fieldname: "class_level", label: __("Class Level"), default: 1},
-					{fieldtype: "Data", fieldname: "chapter", label: __("Chapter"), default: "General"},
 				], "upload_syllabus");
 			} else if (kind === "paper") {
 				createUploadDialog(__("Upload Question Paper"), [
 					{fieldtype: "Link", options: "Assessment Plan", fieldname: "assessment_plan", label: __("Assessment Plan"), reqd: 1},
 					{fieldtype: "Attach", fieldname: "file_url", label: __("Question Paper File"), reqd: 1},
-					{fieldtype: "Data", fieldname: "title", label: __("Title")},
-					{fieldtype: "Int", fieldname: "duration_minutes", label: __("Duration (minutes)"), default: 60},
 				], "upload_question_paper");
 			} else {
 				createUploadDialog(__("Upload Student Answer Sheet"), [
-					{fieldtype: "Link", options: "Assessment Plan", fieldname: "assessment_plan", label: __("Assessment Plan"), reqd: 1},
-					{fieldtype: "Link", options: "AI Education Question Paper", fieldname: "question_paper", label: __("Question Paper"), reqd: 1},
-					{fieldtype: "Link", options: "Student", fieldname: "student", label: __("Student"), reqd: 1},
+					{fieldtype: "Link", options: "Assessment Result", fieldname: "assessment_result", label: __("Student Assessment Result"), reqd: 1},
 					{fieldtype: "Attach", fieldname: "file_url", label: __("Answer Sheet File"), reqd: 1},
 				], "upload_answer_sheet");
 			}
@@ -130,14 +125,16 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 	}
 
 	function renderFilters(options) {
+		state.options = options || {};
 		const controls = [
 			["academic_year", __("Academic Year"), options.academic_years || []],
 			["program", __("Program"), options.programs || []],
 			["course", __("Course"), options.courses || []],
 			["assessment_plan", __("Assessment Plan"), options.assessment_plans || []],
+			["student_group", __("Student Group"), options.student_groups || []],
 			["student", __("Student"), options.students || []],
 		];
-		const statusOptions = ["", "Pending Review", "Under Review", "Approved", "Published"];
+		const statusOptions = ["", "Not Started", "Queued", "Processing", "Completed", "Pending Review", "Approved", "Failed"];
 		root.find(".qai-filters").html(`
 			<div class="qai-filter-label">${__("FILTERS")}</div>
 			${controls.map(([field, label, rows]) => `
@@ -145,7 +142,7 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 					<span>${escapeHtml(label)}</span>
 					<select data-filter="${field}">
 						<option value="">${__("All")}</option>
-						${rows.map(row => `<option value="${escapeHtml(row.name)}">${escapeHtml(row[`${field === "assessment_plan" ? "assessment_name" : field === "academic_year" ? "name" : field === "program" ? "program_name" : field === "course" ? "course_name" : "student_name"}`] || row.name)}</option>`).join("")}
+						${rows.map(row => `<option value="${escapeHtml(row.name)}">${escapeHtml(row[`${field === "assessment_plan" ? "assessment_name" : field === "program" ? "program_name" : field === "course" ? "course_name" : field === "student_group" ? "student_group_name" : field === "student" ? "student_name" : "name"}`] || row.name)}</option>`).join("")}
 					</select>
 				</label>
 			`).join("")}
@@ -179,7 +176,7 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 			{label: __("Assessment Plans"), value: counts.assessment_plans_with_papers, icon: "▧", note: __("with question papers")},
 			{label: __("Answer Sheets"), value: counts.answer_sheets, icon: "♧", note: __("uploaded")},
 			{label: __("Evaluated (AI)"), value: counts.evaluated_sheets, icon: "✧", note: __("AI evaluations")},
-			{label: __("Results Published"), value: counts.published_evaluations, icon: "▥", note: __("approved and published")},
+			{label: __("Approved Evaluations"), value: counts.approved_evaluations, icon: "▥", note: __("teacher approved")},
 		];
 		return `<div class="qai-metrics">${cards.map((card, index) => `
 			<div class="qai-metric">
@@ -219,10 +216,10 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 
 	function renderRecent(data) {
 		const items = [
-			...(data.syllabuses || []).map(row => ({date: row.creation, icon: "▤", title: __("Syllabus added"), detail: row.title || row.name, link: docLink("AI Education Syllabus", row.name)})),
-			...(data.papers || []).map(row => ({date: row.creation, icon: "▧", title: __("Question paper uploaded"), detail: row.title || row.name, link: docLink("AI Education Question Paper", row.name)})),
-			...(data.sheets || []).map(row => ({date: row.creation, icon: "▣", title: __("Answer sheet uploaded"), detail: row.student_name || row.student || row.name, link: docLink("AI Education Answer Sheet", row.name)})),
-			...(data.evaluations || []).map(row => ({date: row.creation, icon: "✧", title: __("Evaluation"), detail: `${row.evaluation_status} · ${row.obtained_marks || 0}/${row.total_marks || 0}`, link: docLink("AI Education Evaluation", row.name)})),
+			...(data.syllabuses || []).map(row => ({date: row.modified, icon: "▤", title: __("Course syllabus"), detail: row.course_name || row.name, link: docLink("Course", row.name)})),
+			...(data.papers || []).map(row => ({date: row.modified, icon: "▧", title: __("Assessment question paper"), detail: row.assessment_name || row.name, link: docLink("Assessment Plan", row.name)})),
+			...(data.sheets || []).filter(row => row.custom_answer_sheet).map(row => ({date: row.modified, icon: "▣", title: __("Answer sheet uploaded"), detail: row.student_name || row.student || row.name, link: docLink("Assessment Result", row.name)})),
+			...(data.evaluations || []).map(row => ({date: row.modified, icon: "✧", title: __("AI evaluation"), detail: `${row.custom_ai_evaluation_status} · ${row.custom_ai_marks || 0}/${row.custom_ai_total_marks || 0}`, link: docLink("Assessment Result", row.name)})),
 		].filter(item => item.date).sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 5);
 		return items.length
 			? `<div class="qai-activity">${items.map(item => `<div class="qai-activity-row"><span class="qai-activity-icon">${item.icon}</span><div><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.detail)}</small></div><time>${frappe.datetime.comment_when(item.date)}</time>${item.link}</div>`).join("")}</div>`
@@ -231,7 +228,7 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 
 	function renderAnalytics(data) {
 		const rows = data.analytics?.course_averages || [];
-		if (!rows.length) return `<div class="qai-empty">${__("Approved evaluation data will appear here once results are published.")}</div>`;
+		if (!rows.length) return `<div class="qai-empty">${__("Teacher-approved evaluation data will appear here.")}</div>`;
 		const max = Math.max(...rows.map(row => Number(row.average_percentage) || 0), 1);
 		return `<div class="qai-bars">${rows.slice(0, 6).map(row => `
 			<div class="qai-bar-row"><span>${escapeHtml(row.course || __("Unassigned"))}</span><div class="qai-bar-track"><i style="width:${Math.min(100, (Number(row.average_percentage) / max) * 100)}%"></i></div><strong>${escapeHtml(row.average_percentage)}%</strong></div>
@@ -240,8 +237,10 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 
 	function renderOverview(data) {
 		const counts = data.counts || {};
-		const evaluations = data.evaluations || [];
-		const attention = evaluations.reduce((total, row) => total + Number(row.low_confidence_questions || 0), 0);
+		const attention = (data.evaluations || []).reduce(
+			(total, row) => total + Number(row.custom_ai_review_question_count || 0),
+			0
+		);
 		return `${renderCards(counts)}
 			<div class="qai-overview-grid">
 				<section class="qai-panel qai-panel-workflow">
@@ -278,13 +277,17 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 				{label: __("Last Processed"), field: "processed"},
 				{label: __("Action"), field: "action"},
 			], (data.syllabuses || []).map(row => ({
-				course: docLink("Course", row.course),
-				title: docLink("AI Education Syllabus", row.name, row.title),
-				file: fileLink(row.syllabus_file),
-				status: `<span class="qai-status">${escapeHtml(row.processing_status)}</span>`,
-				chunks: formatNumber(row.total_chunks),
-				processed: row.processed_on ? frappe.datetime.str_to_user(row.processed_on) : "—",
-				action: `<button class="qai-inline-action" data-action="process-syllabus" data-name="${escapeHtml(row.name)}">${__("Process / Retry")}</button>`,
+				course: docLink("Course", row.name, row.course_name),
+				title: escapeHtml(row.course_name || row.name),
+				file: fileLink(row.custom_syllabus_file),
+				status: `<span class="qai-status" title="${escapeHtml(row.custom_syllabus_error || "")}">${escapeHtml(row.custom_syllabus_status || "Not Processed")}</span>`,
+				chunks: formatNumber(row.custom_syllabus_chunks),
+				processed: row.custom_syllabus_last_processed ? frappe.datetime.str_to_user(row.custom_syllabus_last_processed) : "—",
+				action: !row.custom_syllabus_file
+					? `<span class="qai-muted">${__("No syllabus")}</span>`
+					: row.custom_syllabus_status === "Processing"
+						? `<span class="qai-muted">${__("Processing")}</span>`
+						: `<button class="qai-inline-action" data-action="process-syllabus" data-name="${escapeHtml(row.name)}" data-retry="${row.custom_syllabus_status === "Queued" ? 1 : 0}">${row.custom_syllabus_status === "Queued" ? __("Retry queued job") : __("Process / Reprocess")}</button>`,
 			})))}
 		</section>`;
 	}
@@ -300,13 +303,17 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 				{label: __("Extraction"), field: "status"},
 				{label: __("Action"), field: "action"},
 			], (data.papers || []).map(row => ({
-				plan: docLink("Assessment Plan", row.assessment_plan),
+				plan: docLink("Assessment Plan", row.name, row.assessment_name || row.name),
 				course: docLink("Course", row.course),
-				paper: `<div>${docLink("AI Education Question Paper", row.name, row.title)}<small class="qai-cell-sub">${fileLink(row.question_paper_file)}</small></div>`,
-				questions: formatNumber(row.number_of_questions),
-				marks: formatNumber(row.total_marks),
-				status: `<span class="qai-status">${escapeHtml(row.extraction_status || row.status)}</span>`,
-				action: row.question_paper_file ? `<button class="qai-inline-action" data-action="extract-paper" data-name="${escapeHtml(row.name)}">${__("Extract / Review")}</button>` : "—",
+				paper: fileLink(row.custom_question_paper),
+				questions: formatNumber(row.custom_question_count),
+				marks: formatNumber(row.maximum_assessment_score),
+				status: `<span class="qai-status" title="${escapeHtml(row.custom_question_paper_error || "")}">${escapeHtml(row.custom_question_paper_status || "Not Processed")}</span>`,
+				action: !row.custom_question_paper
+					? `<span class="qai-muted">${__("No question paper")}</span>`
+					: row.custom_question_paper_status === "Processing"
+						? `<span class="qai-muted">${__("Processing")}</span>`
+						: `<button class="qai-inline-action" data-action="extract-paper" data-name="${escapeHtml(row.name)}" data-retry="${row.custom_question_paper_status === "Queued" ? 1 : 0}">${row.custom_question_paper_status === "Queued" ? __("Retry queued job") : __("Extract / Reprocess")}</button>`,
 			})))}
 		</section>`;
 	}
@@ -325,34 +332,77 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 				student: docLink("Student", row.student, row.student_name),
 				assessment: docLink("Assessment Plan", row.assessment_plan),
 				course: docLink("Course", row.course),
-				file: fileLink(row.answer_sheet_file),
-				processing: `<span class="qai-status" title="${escapeHtml(row.processing_error || row.processing_job_id || "")}">${escapeHtml(row.processing_status)}</span>`,
-				evaluation: row.evaluation ? docLink("AI Education Evaluation", row.evaluation) : "—",
-				action: row.processing_status === "Queued"
-					? `<button class="qai-inline-action" data-action="retry-evaluation" data-name="${escapeHtml(row.name)}">${__("Retry queued job")}</button>`
-					: ["Processing", "Evaluated"].includes(row.processing_status) ? "—" : `<button class="qai-inline-action" data-action="evaluate-sheet" data-name="${escapeHtml(row.name)}">${__("Start evaluation")}</button>`,
+				file: fileLink(row.custom_answer_sheet),
+				processing: `<span class="qai-status" title="${escapeHtml(row.custom_ai_error || row.custom_ai_job_id || "")}">${escapeHtml(row.custom_ai_evaluation_status || "Not Started")}</span>`,
+				evaluation: ["Pending Review", "Approved"].includes(row.custom_ai_evaluation_status)
+					? `${formatNumber(row.custom_ai_marks)} / ${formatNumber(row.custom_ai_total_marks)} (${escapeHtml(row.custom_ai_percentage)}%)`
+					: "—",
+				action: row.custom_ai_evaluation_status === "Approved"
+					? `<span class="qai-muted">${__("Approved")}</span>`
+					: row.custom_ai_evaluation_status === "Queued"
+						? `<button class="qai-inline-action" data-action="retry-queued" data-plan="${escapeHtml(row.assessment_plan)}" data-student="${escapeHtml(row.student)}">${__("Retry queued job")}</button>`
+						: ["Processing", "Completed"].includes(row.custom_ai_evaluation_status)
+							? row.custom_ai_evaluation_status === "Completed"
+								? `<button class="qai-inline-action" data-action="open-review" data-name="${escapeHtml(row.name)}">${__("Review")}</button>`
+								: `<span class="qai-muted">${__("Processing")}</span>`
+							: row.custom_answer_sheet && ["Not Started", "Failed"].includes(row.custom_ai_evaluation_status)
+					? `<button class="qai-inline-action" data-action="evaluate-one" data-name="${escapeHtml(row.name)}" data-plan="${escapeHtml(row.assessment_plan)}" data-student="${escapeHtml(row.student)}">${__("Evaluate")}</button>`
+					: row.custom_answer_sheet && row.custom_ai_evaluation_status === "Pending Review"
+						? `<button class="qai-inline-action" data-action="open-review" data-name="${escapeHtml(row.name)}">${__("Review")}</button>`
+						: row.custom_answer_sheet ? "—" : `<span class="qai-muted">${__("No answer sheet")}</span>`,
 			})))}
 		</section>`;
 	}
 
 	function renderEvaluations(data) {
-		return `<section class="qai-panel"><div class="qai-panel-heading"><div><h2>${__("Evaluation Review Queue")}</h2><p>${__("Review AI marks before approving or publishing results.")}</p></div></div>
+		const mode = state.evaluationMode;
+		const selectedPlan = state.filters.assessment_plan || "";
+		const selectedStudent = state.filters.student || "";
+		const selectedPlanDoc = (state.options.assessment_plans || []).find(plan => plan.name === selectedPlan);
+		const selectedGroup = state.filters.student_group || selectedPlanDoc?.student_group || "";
+		const planOptions = (state.options.assessment_plans || []).map(plan =>
+			`<option value="${escapeHtml(plan.name)}" ${selectedPlan === plan.name ? "selected" : ""}>${escapeHtml(plan.assessment_name || plan.name)}</option>`
+		).join("");
+		const studentOptions = state.resultRoster.map(student =>
+			`<option value="${escapeHtml(student.student)}" ${selectedStudent === student.student ? "selected" : ""}>${escapeHtml(student.student_name || student.student)} · ${escapeHtml(student.status)}</option>`
+		).join("");
+		const groupOptions = (state.options.student_groups || []).map(group =>
+			`<option value="${escapeHtml(group.name)}" ${selectedGroup === group.name ? "selected" : ""}>${escapeHtml(group.student_group_name || group.name)}</option>`
+		).join("");
+		return `<section class="qai-panel">
+			<div class="qai-panel-heading"><div><h2>${__("Generate AI Evaluation")}</h2><p>${__("Evaluate native Assessment Result records with uploaded answer sheets only.")}</p></div></div>
+			<div class="qai-evaluation-controls">
+				<label>${__("Assessment Plan")}<select class="qai-eval-plan"><option value="">${__("Select an Assessment Plan")}</option>${planOptions}</select></label>
+				<label>${__("Evaluation Mode")}<select class="qai-eval-mode"><option value="Individual Student">${__("Individual Student")}</option><option value="Entire Student Group" ${mode === "Entire Student Group" ? "selected" : ""}>${__("Entire Student Group")}</option></select></label>
+				<label class="qai-eval-student" ${mode === "Entire Student Group" ? "hidden" : ""}>${__("Student")}<select class="qai-eval-student-select"><option value="">${__("Select Student")}</option>${studentOptions}</select></label>
+				<label class="qai-eval-group" ${mode !== "Entire Student Group" ? "hidden" : ""}>${__("Student Group")}<select class="qai-eval-group-select"><option value="">${__("Select Student Group")}</option>${groupOptions}</select></label>
+				<button class="btn btn-primary qai-generate-evaluation">${__("Generate AI Evaluation")}</button>
+			</div>
+			<div class="qai-evaluation-hint">${__("Syllabus and question paper must be processed first. Students without answer sheets are skipped.")}</div>
+		</section>
+		<section class="qai-panel qai-evaluation-list"><div class="qai-panel-heading"><div><h2>${__("Student Evaluation Queue")}</h2><p>${__("Review AI marks and question-level evidence before teacher approval.")}</p></div></div>
 			${table([
 				{label: __("Student"), field: "student"},
 				{label: __("Assessment"), field: "assessment"},
 				{label: __("AI Marks"), field: "marks"},
 				{label: __("Percentage"), field: "percentage"},
-				{label: __("Questions to Confirm"), field: "attention"},
+				{label: __("Answer Sheet"), field: "answer"},
 				{label: __("Status"), field: "status"},
 				{label: __("Review"), field: "review"},
-			], (data.evaluations || []).map(row => ({
+			], (data.sheets || []).map(row => ({
 				student: docLink("Student", row.student, row.student_name),
 				assessment: docLink("Assessment Plan", row.assessment_plan),
-				marks: `${formatNumber(row.obtained_marks)} / ${formatNumber(row.total_marks)}`,
-				percentage: `${escapeHtml(row.percentage)}%`,
-				attention: formatNumber(row.low_confidence_questions),
-				status: `<span class="qai-status">${escapeHtml(row.evaluation_status)}</span>`,
-				review: docLink("AI Education Evaluation", row.name, __("Open review")),
+				marks: row.custom_ai_marks == null ? "—" : `${formatNumber(row.custom_ai_marks)} / ${formatNumber(row.custom_ai_total_marks)}`,
+				percentage: row.custom_ai_percentage == null ? "—" : `${escapeHtml(row.custom_ai_percentage)}%`,
+				answer: fileLink(row.custom_answer_sheet),
+				status: `<span class="qai-status" title="${escapeHtml(row.custom_ai_error || "")}">${escapeHtml(row.custom_ai_evaluation_status || "Not Started")}</span>`,
+				review: row.custom_ai_evaluation_status === "Pending Review"
+					? `<button class="qai-inline-action" data-action="open-review" data-name="${escapeHtml(row.name)}">${__("Review answers")}</button>`
+					: row.custom_ai_evaluation_status === "Queued"
+						? `<button class="qai-inline-action" data-action="retry-queued" data-plan="${escapeHtml(row.assessment_plan)}" data-student="${escapeHtml(row.student)}">${__("Retry queued job")}</button>`
+						: ["Not Started", "Failed"].includes(row.custom_ai_evaluation_status) && row.custom_answer_sheet
+							? `<button class="qai-inline-action" data-action="evaluate-one" data-name="${escapeHtml(row.name)}" data-plan="${escapeHtml(row.assessment_plan)}" data-student="${escapeHtml(row.student)}">${__("Evaluate")}</button>`
+							: row.custom_ai_evaluation_status === "Approved" ? `<span class="qai-muted">${__("Approved")}</span>` : "—",
 			})))}
 		</section>`;
 	}
@@ -360,7 +410,7 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 	function renderReports(data) {
 		const analytics = data.analytics || {};
 		return `<div class="qai-report-grid">
-			<section class="qai-panel"><div class="qai-panel-heading"><div><h2>${__("Course Performance")}</h2><p>${__("Average percentage for approved and published evaluations.")}</p></div></div>${renderAnalytics(data)}</section>
+			<section class="qai-panel"><div class="qai-panel-heading"><div><h2>${__("Course Performance")}</h2><p>${__("Average percentage for teacher-approved evaluations.")}</p></div></div>${renderAnalytics(data)}</section>
 			<section class="qai-panel"><div class="qai-panel-heading"><div><h2>${__("Assessment Performance")}</h2><p>${__("Assessment averages from reviewed results.")}</p></div></div>
 				${table([{label: __("Assessment Plan"), field: "plan"}, {label: __("Average"), field: "average"}],
 					(analytics.assessment_averages || []).map(row => ({
@@ -385,6 +435,102 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 		bindContentActions();
 	}
 
+	function showNativeReview(resultName) {
+		call("get_native_result_review", {assessment_result: resultName}, result => {
+			const questions = result.details?.questions || [];
+			const reviewHtml = questions.map(question => `
+				<div class="qai-review-question" data-question="${escapeHtml(question.question_number)}">
+					<div class="qai-review-question-heading">
+						<strong>${__("Question")} ${escapeHtml(question.question_number)} · ${escapeHtml(question.maximum_marks)} ${__("marks")}</strong>
+						<span>${escapeHtml(question.evaluation || "")}</span>
+					</div>
+					<p><strong>${__("Question")}:</strong> ${escapeHtml(question.question_text)}</p>
+					<p><strong>${__("Student answer")}:</strong> ${escapeHtml(question.student_answer || __("No answer found"))}</p>
+					<p><strong>${__("Syllabus-grounded reference")}:</strong> ${escapeHtml(question.reference_answer || __("No supported reference answer; teacher review required."))}</p>
+					<p><strong>${__("AI explanation")}:</strong> ${escapeHtml(question.explanation || "")}</p>
+					<div class="qai-review-sources"><strong>${__("Syllabus sources")}:</strong> ${escapeHtml((question.syllabus_sources || []).map(source => [
+						source.chapter, source.topic, source.page_number ? `${__("Page")} ${source.page_number}` : ""
+					].filter(Boolean).join(" · ")).join("; ") || __("None"))}</div>
+					<label>${__("Teacher feedback")}<textarea data-field="feedback" rows="2">${escapeHtml(question.feedback || "")}</textarea></label>
+					<label>${__("Awarded marks")}<input data-field="marks" type="number" min="0" max="${escapeHtml(question.maximum_marks)}" step="0.01" value="${escapeHtml(question.awarded_marks)}"></label>
+				</div>
+			`).join("") || `<div class="qai-empty">${__("No question-level evaluation details are available.")}</div>`;
+			const dialog = new frappe.ui.Dialog({
+				title: `${__("Review AI Evaluation")} · ${escapeHtml(result.student_name || result.student || result.name)}`,
+				size: "large",
+				fields: [{fieldtype: "HTML", fieldname: "review_html"}],
+				primary_action_label: __("Approve Evaluation"),
+				primary_action() {
+					saveNativeReview(dialog, resultName, true);
+				},
+			});
+			dialog.fields_dict.review_html.$wrapper.html(`
+				<div class="qai-review-summary">
+					<div><strong>${escapeHtml(result.status || "")}</strong><span>${__("Status")}</span></div>
+					<div><strong>${escapeHtml(result.marks)} / ${escapeHtml(result.total_marks)}</strong><span>${__("AI marks")}</span></div>
+					<div><strong>${escapeHtml(result.percentage)}%</strong><span>${__("Percentage")}</span></div>
+				</div>
+				<p>${fileLink(result.answer_sheet, __("View answer sheet"))}</p>
+				${reviewHtml}
+			`);
+			dialog.set_secondary_action(() => saveNativeReview(dialog, resultName, false));
+			dialog.set_secondary_action_label(__("Save Review"));
+			dialog.show();
+		});
+	}
+
+	function saveNativeReview(dialog, resultName, approve) {
+		const questionChanges = [];
+		dialog.fields_dict.review_html.$wrapper.find(".qai-review-question").each(function () {
+			const question = $(this);
+			questionChanges.push({
+				question_number: question.data("question"),
+				awarded_marks: question.find('[data-field="marks"]').val(),
+				feedback: question.find('[data-field="feedback"]').val(),
+			});
+		});
+		dialog.get_primary_btn().prop("disabled", true);
+		frappe.call({
+			method: "quantumberg_ai.services.ai_education.api.review_native_result",
+			args: {
+				assessment_result: resultName,
+				question_changes: JSON.stringify(questionChanges),
+				approve: approve ? 1 : 0,
+			},
+			callback(response) {
+				dialog.get_primary_btn().prop("disabled", false);
+				if (response.message) {
+					if (approve) dialog.hide();
+					showSuccess(approve ? __("Evaluation approved") : __("Review changes saved"));
+					loadDashboard();
+				}
+			},
+			error() {
+				dialog.get_primary_btn().prop("disabled", false);
+			},
+		});
+	}
+
+	function loadResultRoster(planName) {
+		if (!planName) {
+			state.resultRoster = [];
+			root.find(".qai-eval-student-select").html(`<option value="">${__("Select Student")}</option>`);
+			return;
+		}
+		const plan = (state.options.assessment_plans || []).find(item => item.name === planName);
+		call("get_native_result_roster", {
+			assessment_plan: planName,
+			mode: plan?.student_group ? "Entire Student Group" : "Assessment Roster",
+		}, roster => {
+			if (state.tab !== "evaluations" || state.filters.assessment_plan !== planName) return;
+			state.resultRoster = roster || [];
+			const students = state.resultRoster.map(row =>
+				`<option value="${escapeHtml(row.student)}" ${state.filters.student === row.student ? "selected" : ""}>${escapeHtml(row.student_name || row.student)} · ${escapeHtml(row.status)}</option>`
+			).join("");
+			root.find(".qai-eval-student-select").html(`<option value="">${__("Select Student")}</option>${students}`);
+		});
+	}
+
 	function bindContentActions() {
 		root.find("[data-tab]").off("click").on("click", function () {
 			showTab($(this).data("tab"));
@@ -400,26 +546,113 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 		root.find(".qai-inline-action").off("click").on("click", function () {
 			const name = $(this).data("name");
 			const action = $(this).data("action");
-			if (action === "retry-evaluation") {
-				frappe.confirm(
-					__("This submission is still queued. Retry it on the active worker queue? A previously stuck job will safely skip if it starts later."),
-					() => call("start_answer_evaluation", {answer_sheet: name, retry_queued: 1}, () => {
-						showSuccess(__("A fresh evaluation job has been queued"));
-						loadDashboard();
-					}),
-				);
+			if (action === "open-review") {
+				showNativeReview(name);
 				return;
 			}
-			const method = {
-				"process-syllabus": "enqueue_syllabus_processing",
-				"extract-paper": "extract_question_paper",
-				"evaluate-sheet": "start_answer_evaluation",
-			}[action];
-			const argName = action === "process-syllabus" ? "syllabus" : action === "extract-paper" ? "paper" : "answer_sheet";
-			if (method) call(method, {[argName]: name}, () => {
-				showSuccess(__("The job has been queued"));
+			if (action === "process-syllabus") {
+				call("process_course_syllabus", {course: name, retry_queued: $(this).data("retry")}, () => {
+					showSuccess(__("Syllabus processing has been queued"));
+					loadDashboard();
+				});
+				return;
+			}
+			if (action === "extract-paper") {
+				call("extract_native_question_paper", {assessment_plan: name, retry_queued: $(this).data("retry")}, () => {
+					showSuccess(__("Question extraction has been queued"));
+					loadDashboard();
+				});
+				return;
+			}
+			if (action === "evaluate-one") {
+				call("generate_native_evaluation", {
+					assessment_plan: $(this).data("plan"),
+					mode: "Individual Student",
+					student: $(this).data("student"),
+				}, () => {
+					showSuccess(__("AI evaluation has been queued"));
+					loadDashboard();
+				});
+				return;
+			}
+			if (action === "retry-queued") {
+				frappe.confirm(__("Queue a fresh evaluation job? Any older job will be ignored if it starts later."), () =>
+					call("generate_native_evaluation", {
+						assessment_plan: $(this).data("plan"),
+						mode: "Individual Student",
+						student: $(this).data("student"),
+						retry_queued: 1,
+					}, () => {
+						showSuccess(__("A fresh evaluation job has been queued"));
+						loadDashboard();
+					})
+				);
+			}
+		});
+		root.find(".qai-eval-mode").off("change").on("change", function () {
+			state.evaluationMode = $(this).val();
+			renderCurrentTab(state.data);
+		});
+		root.find(".qai-eval-plan").off("change").on("change", function () {
+			const plan = $(this).val();
+			state.filters.assessment_plan = plan;
+			if (!plan) delete state.filters.assessment_plan;
+			state.resultRoster = [];
+			root.find('.qai-filter select[data-filter="assessment_plan"]').val(plan);
+			loadDashboard();
+		});
+		root.find(".qai-eval-group-select").off("change").on("change", function () {
+			const group = $(this).val();
+			if (group) state.filters.student_group = group;
+			else delete state.filters.student_group;
+			root.find('.qai-filter select[data-filter="student_group"]').val(group);
+			loadDashboard();
+		});
+		root.find(".qai-generate-evaluation").off("click").on("click", function () {
+			const assessmentPlan = root.find(".qai-eval-plan").val();
+			const mode = root.find(".qai-eval-mode").val();
+			const student = root.find(".qai-eval-student-select").val();
+			const plan = (state.options.assessment_plans || []).find(item => item.name === assessmentPlan);
+			const selectedGroup = state.filters.student_group;
+			if (!assessmentPlan) {
+				frappe.msgprint(__("Select an Assessment Plan."));
+				return;
+			}
+			if (mode === "Individual Student" && !student) {
+				frappe.msgprint(__("Select a student from the Assessment Plan roster."));
+				return;
+			}
+			if (mode === "Entire Student Group" && selectedGroup && plan?.student_group !== selectedGroup) {
+				frappe.msgprint(__("The selected Student Group must match the Assessment Plan's Student Group."));
+				return;
+			}
+			$(this).prop("disabled", true);
+			call("generate_native_evaluation", {
+				assessment_plan: assessmentPlan,
+				mode,
+				student: mode === "Individual Student" ? student : null,
+			}, response => {
+				$(this).prop("disabled", false);
+				const queued = response.queued?.length || 0;
+				const skipped = response.skipped?.length || 0;
+				const reasons = {
+					missing_answer_sheet: __("missing answer sheet"),
+					already_processing: __("already processing"),
+					already_queued: __("already queued"),
+					already_evaluated: __("already evaluated"),
+				};
+				const skippedReasons = Object.entries(
+					(response.skipped || []).reduce((counts, row) => {
+						counts[row.reason] = (counts[row.reason] || 0) + 1;
+						return counts;
+					}, {})
+				).map(([reason, count]) => `${count} ${reasons[reason] || reason}`).join(", ");
+				frappe.msgprint(
+					`<p>${__("{0} evaluation(s) queued; {1} skipped.", [queued, skipped])}</p>`
+					+ (skippedReasons ? `<p>${escapeHtml(skippedReasons)}</p>` : "")
+				);
 				loadDashboard();
-			});
+			}, () => $(this).prop("disabled", false));
 		});
 	}
 
@@ -427,13 +660,22 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 		state.tab = tab;
 		root.find(".qai-tab").removeClass("active").filter(`[data-tab="${tab}"]`).addClass("active");
 		renderCurrentTab(state.data);
+		if (tab === "evaluations" && state.filters.assessment_plan) {
+			loadResultRoster(state.filters.assessment_plan);
+		}
 	}
 
 	function loadDashboard() {
 		root.find(".qai-content").html(`<div class="qai-loading">${__("Loading education data...")}</div>`);
 		call("dashboard_data", {filters: state.filters}, data => {
 			state.data = data || {};
+			if (state.tab === "evaluations" && !state.filters.assessment_plan) {
+				state.resultRoster = [];
+			}
 			renderCurrentTab(state.data);
+			if (state.tab === "evaluations" && state.filters.assessment_plan) {
+				loadResultRoster(state.filters.assessment_plan);
+			}
 		});
 	}
 

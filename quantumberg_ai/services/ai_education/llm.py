@@ -1,0 +1,260 @@
+"""Use the enabled default AI Provider Settings record for text and embeddings."""
+
+import base64
+import json
+import math
+import re
+
+import frappe
+import requests
+
+from .settings import get_embedding_dimensions, get_embedding_model, get_request_timeout
+
+PROVIDER_URLS = {
+	"OpenAI": "https://api.openai.com/v1",
+	"OpenRouter": "https://openrouter.ai/api/v1",
+}
+GOOGLE_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+
+class ProviderError(Exception):
+	"""Raised when the configured AI provider cannot perform a requested operation."""
+
+
+def _provider():
+	rows = frappe.get_all(
+		"AI Provider Settings",
+		filters={"enabled": 1},
+		fields=["name"],
+		order_by="default_provider desc, creation asc",
+		limit_page_length=1,
+	)
+	if not rows:
+		raise ProviderError("Enable a provider in AI Provider Settings before processing.")
+	doc = frappe.get_doc("AI Provider Settings", rows[0].name)
+	api_key = doc.get_password("api_key")
+	if not api_key:
+		raise ProviderError(f"Configure the API key for {doc.provider_name} in AI Provider Settings.")
+	if doc.provider_name not in ("Google AI Studio", "OpenAI", "OpenRouter"):
+		raise ProviderError(
+			f"{doc.provider_name} does not expose a supported text and embedding API for education evaluation."
+		)
+	return doc, api_key
+
+
+def _post(url, api_key, payload, provider):
+	headers = {"Content-Type": "application/json"}
+	if provider == "Google AI Studio":
+		headers["x-goog-api-key"] = api_key
+	else:
+		headers["Authorization"] = f"Bearer {api_key}"
+	try:
+		response = requests.post(url, headers=headers, json=payload, timeout=get_request_timeout())
+	except requests.RequestException as exc:
+		message = str(exc).replace(api_key, "[REDACTED]")
+		raise ProviderError(f"Could not connect to {provider}: {message}") from exc
+	if not response.ok:
+		detail = (response.text or "No response body")[:1000].replace(api_key, "[REDACTED]")
+		raise ProviderError(f"{provider} request failed (HTTP {response.status_code}): {detail}")
+	try:
+		return response.json()
+	except ValueError as exc:
+		raise ProviderError(f"{provider} returned invalid JSON.") from exc
+
+
+def _model(doc):
+	model = str(doc.model_name or "").strip()
+	if not model:
+		raise ProviderError(f"Set the model name in AI Provider Settings for {doc.provider_name}.")
+	return model
+
+
+def embedding_model_key():
+	doc, _api_key = _provider()
+	if doc.provider_name == "Google AI Studio":
+		model = frappe.conf.get("ai_education_embedding_model") or get_embedding_model()
+		return f"{doc.provider_name}:{model}:{get_embedding_dimensions()}"
+	model = str(frappe.conf.get("ai_education_embedding_model") or "").strip()
+	if not model:
+		raise ProviderError(
+			"Set ai_education_embedding_model in site configuration for the selected OpenAI-compatible provider."
+		)
+	return f"{doc.provider_name}:{model}:{get_embedding_dimensions()}"
+
+
+def _google_text_response(data):
+	try:
+		parts = data["candidates"][0]["content"]["parts"]
+	except (KeyError, IndexError, TypeError) as exc:
+		raise ProviderError("Google AI Studio returned no usable content.") from exc
+	text = "".join(part.get("text", "") for part in parts if isinstance(part, dict)).strip()
+	if not text:
+		raise ProviderError("Google AI Studio returned an empty response.")
+	return text
+
+
+def _parse_json(text, provider):
+	text = re.sub(r"^```(?:json)?\s*", "", text.strip())
+	text = re.sub(r"\s*```$", "", text)
+	try:
+		response = json.loads(text)
+	except ValueError as exc:
+		raise ProviderError(f"{provider} returned invalid JSON: {text[:400]}") from exc
+	if not isinstance(response, (dict, list)):
+		raise ProviderError(f"{provider} JSON response must be an object or array.")
+	return response
+
+
+def generate_json(prompt, system_instruction, response_schema=None):
+	doc, api_key = _provider()
+	model = _model(doc)
+	if doc.provider_name == "Google AI Studio":
+		config = {
+			"responseMimeType": "application/json",
+			"temperature": 0.1,
+			"maxOutputTokens": 8192,
+		}
+		if response_schema:
+			config["responseSchema"] = response_schema
+		data = _post(
+			f"{GOOGLE_API_BASE}/models/{model}:generateContent",
+			api_key,
+			{
+				"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+				"systemInstruction": {"parts": [{"text": system_instruction}]},
+				"generationConfig": config,
+			},
+			doc.provider_name,
+		)
+		return _parse_json(_google_text_response(data), doc.provider_name)
+
+	base_url = (doc.api_base_url or PROVIDER_URLS[doc.provider_name]).rstrip("/")
+	data = _post(
+		f"{base_url}/chat/completions",
+		api_key,
+		{
+			"model": model,
+			"messages": [
+				{"role": "system", "content": system_instruction},
+				{"role": "user", "content": prompt},
+			],
+			"response_format": {"type": "json_object"},
+			"temperature": 0.1,
+		},
+		doc.provider_name,
+	)
+	try:
+		text = data["choices"][0]["message"]["content"]
+	except (KeyError, IndexError, TypeError) as exc:
+		raise ProviderError(f"{doc.provider_name} returned no usable content.") from exc
+	if not isinstance(text, str) or not text.strip():
+		raise ProviderError(f"{doc.provider_name} returned empty content.")
+	return _parse_json(text, doc.provider_name)
+
+
+def generate_content(prompt, data_bytes=None, mime_type=None):
+	doc, api_key = _provider()
+	model = _model(doc)
+	if doc.provider_name == "Google AI Studio":
+		parts = [{"text": prompt}]
+		if data_bytes is not None:
+			parts.append(
+				{
+					"inline_data": {
+						"mime_type": mime_type or "application/octet-stream",
+						"data": base64.b64encode(data_bytes).decode("ascii"),
+					}
+				}
+			)
+		data = _post(
+			f"{GOOGLE_API_BASE}/models/{model}:generateContent",
+			api_key,
+			{"contents": [{"role": "user", "parts": parts}]},
+			doc.provider_name,
+		)
+		return _google_text_response(data)
+
+	if data_bytes is not None and not (mime_type or "").startswith("image/"):
+		raise ProviderError(
+			"Scanned PDF OCR requires Google AI Studio or a rendered image page. "
+			"Text-based PDFs work with all supported providers."
+		)
+	content = [{"type": "text", "text": prompt}]
+	if data_bytes is not None:
+		encoded = base64.b64encode(data_bytes).decode("ascii")
+		content.append(
+			{
+				"type": "image_url",
+				"image_url": {"url": f"data:{mime_type or 'image/png'};base64,{encoded}"},
+			}
+		)
+	base_url = (doc.api_base_url or PROVIDER_URLS[doc.provider_name]).rstrip("/")
+	data = _post(
+		f"{base_url}/chat/completions",
+		api_key,
+		{
+			"model": model,
+			"messages": [
+				{"role": "system", "content": "Transcribe only visible text. Do not solve questions."},
+				{"role": "user", "content": content},
+			],
+			"temperature": 0,
+		},
+		doc.provider_name,
+	)
+	try:
+		result = data["choices"][0]["message"]["content"]
+	except (KeyError, IndexError, TypeError) as exc:
+		raise ProviderError(f"{doc.provider_name} returned no usable content.") from exc
+	if not isinstance(result, str) or not result.strip():
+		raise ProviderError(f"{doc.provider_name} returned empty content.")
+	return result.strip()
+
+
+def generate_embedding(text):
+	doc, api_key = _provider()
+	if doc.provider_name == "Google AI Studio":
+		model = str(frappe.conf.get("ai_education_embedding_model") or get_embedding_model())
+		data = _post(
+			f"{GOOGLE_API_BASE}/models/{model}:embedContent",
+			api_key,
+			{
+				"model": f"models/{model}",
+				"content": {"parts": [{"text": text}]},
+				"taskType": "RETRIEVAL_DOCUMENT",
+				"outputDimensionality": get_embedding_dimensions(),
+			},
+			doc.provider_name,
+		)
+		try:
+			vector = data["embedding"]["values"]
+		except (KeyError, TypeError) as exc:
+			raise ProviderError("Google AI Studio returned an invalid embedding.") from exc
+	else:
+		model = str(frappe.conf.get("ai_education_embedding_model") or "").strip()
+		if not model:
+			embedding_model_key()
+		base_url = (doc.api_base_url or PROVIDER_URLS[doc.provider_name]).rstrip("/")
+		data = _post(
+			f"{base_url}/embeddings",
+			api_key,
+			{"model": model, "input": text},
+			doc.provider_name,
+		)
+		try:
+			vector = data["data"][0]["embedding"]
+		except (KeyError, IndexError, TypeError) as exc:
+			raise ProviderError(f"{doc.provider_name} returned an invalid embedding.") from exc
+
+	if not isinstance(vector, list) or len(vector) != get_embedding_dimensions():
+		raise ProviderError(
+			f"Embedding dimension mismatch: expected {get_embedding_dimensions()}, "
+			f"received {len(vector) if isinstance(vector, list) else 'invalid'}."
+		)
+	try:
+		vector = [float(value) for value in vector]
+	except (TypeError, ValueError) as exc:
+		raise ProviderError("AI provider returned a non-numeric embedding.") from exc
+	if not all(math.isfinite(value) for value in vector):
+		raise ProviderError("AI provider returned a non-finite embedding.")
+	return vector

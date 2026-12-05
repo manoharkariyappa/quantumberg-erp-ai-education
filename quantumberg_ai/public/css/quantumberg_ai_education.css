@@ -648,6 +648,76 @@
 	font-size: 13px;
 }
 
+.qai-evaluation-controls {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	align-items: end;
+	gap: 12px;
+}
+
+.qai-evaluation-controls label,
+.qai-review-question label {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	color: var(--qai-ink);
+	font-size: 11px;
+	font-weight: 650;
+}
+
+.qai-evaluation-controls select,
+.qai-review-question input,
+.qai-review-question textarea {
+	width: 100%;
+	min-height: 34px;
+	padding: 7px 9px;
+	color: var(--qai-ink);
+	background: #fff;
+	border: 1px solid var(--qai-line);
+	border-radius: 7px;
+	font-size: 12px;
+	font-weight: 400;
+}
+
+.qai-evaluation-hint {
+	margin-top: 10px;
+	color: #6d6e84;
+	font-size: 11px;
+}
+
+.qai-review-question {
+	margin: 12px 0;
+	padding: 13px;
+	background: #fbfaff;
+	border: 1px solid var(--qai-line);
+	border-radius: 10px;
+}
+
+.qai-review-question-heading {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 8px;
+	color: var(--qai-ink);
+}
+
+.qai-review-question p {
+	margin: 7px 0;
+	color: #4f5065;
+	font-size: 12px;
+	white-space: pre-wrap;
+}
+
+.qai-review-question textarea {
+	resize: vertical;
+}
+
+.qai-review-question .qai-review-sources {
+	margin: 7px 0 10px;
+	color: #6d6e84;
+	font-size: 11px;
+}
+
 @media (max-width: 1050px) {
 	.qai-dashboard {
 		padding-right: 14px;
@@ -727,6 +797,10 @@
 	.qai-overview-grid,
 	.qai-report-grid {
 		grid-template-columns: 1fr;
+	}
+
+	.qai-evaluation-controls {
+		grid-template-columns: 1fr 1fr;
 	}
 
 	.qai-panel {

@@ -9,8 +9,10 @@ from frappe.utils import cint, flt, now
 
 from . import evaluation as evaluation_service
 from . import ingestion as ingestion_service
+from . import native_workflow
 from . import question_paper as paper_service
 from . import retrieval
+from .documents import get_file_document
 from .permissions import check_doc, check_doctype, require_reviewer, require_teacher, require_user
 
 
@@ -161,26 +163,7 @@ def publish_evaluation(evaluation):
 
 @frappe.whitelist()
 def education_dashboard():
-	require_user()
-	check_doctype("AI Education Syllabus", "read")
-	counts = {}
-	for doctype in (
-		"AI Education Syllabus",
-		"AI Education Syllabus Chunk",
-		"AI Education Question Paper",
-		"AI Education Answer Sheet",
-		"AI Education Evaluation",
-	):
-		check_doctype(doctype, "read") if doctype != "AI Education Syllabus Chunk" else None
-		counts[doctype] = frappe.db.count(doctype)
-
-	pending = frappe.get_all(
-		"AI Education Evaluation",
-		filters={"evaluation_status": "Pending Review"},
-		fields=["name", "percentage"],
-		limit_page_length=10,
-	)
-	return {"counts": counts, "pending_reviews": pending}
+	return native_workflow.dashboard_data()
 
 
 @frappe.whitelist()
@@ -250,83 +233,63 @@ def get_students_for_assessment_plan(assessment_plan):
 @frappe.whitelist()
 def upload_syllabus(course, file_url, title=None, academic_year=None, class_level=1, subject=None, chapter="General"):
 	require_teacher()
-	check_doc(frappe.get_doc("Course", course), "read")
-	course_name = frappe.db.get_value("Course", course, "course_name") or course
-	doc = frappe.get_doc(
-		{
-			"doctype": "AI Education Syllabus",
-			"title": title or f"{course_name} Syllabus",
-			"course": course,
-			"academic_year": academic_year,
-			"class_level": cint(class_level),
-			"subject": subject or course_name,
-			"chapter": chapter or "General",
-			"syllabus_file": file_url,
-		}
-	)
-	doc.insert(ignore_permissions=True)
-	return {"status": "created", "syllabus": doc.name}
+	doc = check_doc(frappe.get_doc("Course", course), "write")
+	if not file_url:
+		frappe.throw("Select a syllabus PDF.")
+	get_file_document(file_url)
+	doc.custom_syllabus_file = file_url
+	doc.custom_syllabus_status = "Not Processed"
+	doc.custom_syllabus_chunks = 0
+	doc.custom_syllabus_last_processed = None
+	doc.custom_syllabus_hash = None
+	doc.custom_syllabus_embedding_model = None
+	doc.custom_syllabus_error = None
+	doc.custom_syllabus_job_id = None
+	doc.save()
+	return {"status": "uploaded", "course": doc.name}
 
 
 @frappe.whitelist()
 def upload_question_paper(assessment_plan, file_url, title=None, duration_minutes=60):
 	require_teacher()
-	plan = check_doc(frappe.get_doc("Assessment Plan", assessment_plan), "read")
-	course_name = frappe.db.get_value("Course", plan.course, "course_name") or plan.course
-	doc = frappe.get_doc(
-		{
-			"doctype": "AI Education Question Paper",
-			"title": title or f"{plan.assessment_name or plan.name} Question Paper",
-			"assessment_plan": plan.name,
-			"course": plan.course,
-			"program": plan.program,
-			"academic_year": plan.academic_year,
-			"student_group": plan.student_group,
-			"class_level": 1,
-			"subject": course_name,
-			"duration_minutes": cint(duration_minutes),
-			"chapters": "General",
-			"question_types": "Short Answer",
-			"total_marks": flt(plan.maximum_assessment_score),
-			"number_of_questions": 1,
-			"difficulty": "Mixed",
-			"question_paper_file": file_url,
-			"extraction_status": "Draft",
-		}
-	)
-	doc.insert(ignore_permissions=True)
-	return {"status": "created", "paper": doc.name}
+	plan = check_doc(frappe.get_doc("Assessment Plan", assessment_plan), "write")
+	if not file_url:
+		frappe.throw("Select a PDF or image question paper.")
+	get_file_document(file_url)
+	plan.custom_question_paper = file_url
+	plan.custom_question_paper_status = "Not Processed"
+	plan.custom_question_count = 0
+	plan.custom_question_data = None
+	plan.custom_question_paper_hash = None
+	plan.custom_question_paper_error = None
+	plan.custom_question_paper_job_id = None
+	plan.save()
+	return {"status": "uploaded", "assessment_plan": plan.name}
 
 
 @frappe.whitelist()
-def upload_answer_sheet(assessment_plan, student, question_paper, file_url):
+def upload_answer_sheet(assessment_result, file_url):
 	require_teacher()
-	plan = check_doc(frappe.get_doc("Assessment Plan", assessment_plan), "read")
-	check_doc(frappe.get_doc("Student", student), "read")
-	paper = check_doc(frappe.get_doc("AI Education Question Paper", question_paper), "read")
-	if paper.assessment_plan != plan.name:
-		frappe.throw("The question paper does not belong to the selected Assessment Plan.")
-	course_name = frappe.db.get_value("Course", plan.course, "course_name") or plan.course
-	student_name = frappe.db.get_value("Student", student, "student_name") or student
-	doc = frappe.get_doc(
-		{
-			"doctype": "AI Education Answer Sheet",
-			"question_paper": paper.name,
-			"assessment_plan": plan.name,
-			"student": student,
-			"student_name": student_name,
-			"student_roll_number": student,
-			"course": plan.course,
-			"program": plan.program,
-			"academic_year": plan.academic_year,
-			"student_group": plan.student_group,
-			"class_level": 1,
-			"subject": course_name,
-			"answer_sheet_file": file_url,
-		}
-	)
-	doc.insert(ignore_permissions=True)
-	return {"status": "created", "answer_sheet": doc.name}
+	doc = check_doc(frappe.get_doc("Assessment Result", assessment_result), "write")
+	if not file_url:
+		frappe.throw("Select a PDF or image answer sheet.")
+	get_file_document(file_url)
+	doc.custom_answer_sheet = file_url
+	doc.custom_ai_evaluation_status = "Not Started"
+	doc.custom_ai_review_question_count = 0
+	doc.custom_ai_marks = None
+	doc.custom_ai_total_marks = None
+	doc.custom_ai_percentage = None
+	doc.custom_ai_feedback = None
+	doc.custom_ai_evaluation_details = None
+	doc.custom_ai_error = None
+	doc.custom_ai_job_id = None
+	doc.custom_ai_reviewed_by = None
+	doc.custom_ai_reviewed_on = None
+	doc.custom_ai_evaluated_on = None
+	doc.custom_ai_review_mode = None
+	doc.save()
+	return {"status": "uploaded", "assessment_result": doc.name}
 
 
 @frappe.whitelist()
@@ -347,134 +310,58 @@ def start_answer_evaluation(answer_sheet, retry_queued=0):
 
 @frappe.whitelist()
 def dashboard_data(filters=None):
-	require_user()
-	for doctype in (
-		"AI Education Syllabus",
-		"AI Education Question Paper",
-		"AI Education Answer Sheet",
-		"AI Education Evaluation",
-	):
-		check_doctype(doctype, "read")
 	if isinstance(filters, str):
 		import json
 		filters = json.loads(filters or "{}")
-	filters = filters or {}
+	return native_workflow.dashboard_data(filters or {})
 
-	syllabus_filters = {}
-	paper_filters = {}
-	sheet_filters = {}
-	evaluation_filters = {}
-	if filters.get("course"):
-		syllabus_filters["course"] = filters["course"]
-		paper_filters["course"] = filters["course"]
-		sheet_filters["course"] = filters["course"]
-	if filters.get("academic_year"):
-		syllabus_filters["academic_year"] = filters["academic_year"]
-		paper_filters["academic_year"] = filters["academic_year"]
-		sheet_filters["academic_year"] = filters["academic_year"]
-	if filters.get("program"):
-		paper_filters["program"] = filters["program"]
-		sheet_filters["program"] = filters["program"]
-	if filters.get("assessment_plan"):
-		paper_filters["assessment_plan"] = filters["assessment_plan"]
-		sheet_filters["assessment_plan"] = filters["assessment_plan"]
-	if filters.get("student"):
-		sheet_filters["student"] = filters["student"]
-	filtered_sheet_names = frappe.get_list(
-		"AI Education Answer Sheet",
-		filters=sheet_filters,
-		fields=["name"],
-		limit_page_length=0,
-	)
-	evaluation_filters["answer_sheet"] = [
-		"in",
-		[row.name for row in filtered_sheet_names] or ["__no_matching_answer_sheet__"],
-	]
-	if filters.get("evaluation_status"):
-		evaluation_filters["evaluation_status"] = filters["evaluation_status"]
 
-	syllabuses = frappe.get_list(
-		"AI Education Syllabus",
-		filters=syllabus_filters,
-		fields=["name", "title", "course", "syllabus_file", "processing_status", "total_chunks", "processed_on", "processing_error", "creation"],
-		order_by="modified desc",
-		limit_page_length=500,
+@frappe.whitelist()
+def process_course_syllabus(course, retry_queued=0, force=0):
+	return native_workflow.enqueue_course_syllabus(
+		course,
+		retry_queued=bool(cint(retry_queued)),
+		force=bool(cint(force)),
 	)
-	papers = frappe.get_list(
-		"AI Education Question Paper",
-		filters=paper_filters,
-		fields=["name", "title", "assessment_plan", "course", "question_paper_file", "total_marks", "number_of_questions", "extraction_status", "status", "creation"],
-		order_by="modified desc",
-		limit_page_length=500,
-	)
-	sheets = frappe.get_list(
-		"AI Education Answer Sheet",
-		filters=sheet_filters,
-		fields=["name", "student", "student_name", "assessment_plan", "course", "answer_sheet_file", "processing_status", "processing_error", "processing_job_id", "evaluation", "creation"],
-		order_by="modified desc",
-		limit_page_length=500,
-	)
-	evaluations = frappe.get_list(
-		"AI Education Evaluation",
-		filters=evaluation_filters,
-		fields=["name", "answer_sheet", "evaluation_status", "total_marks", "obtained_marks", "percentage", "creation"],
-		order_by="creation desc",
-		limit_page_length=500,
-	)
-	enriched_evaluations = []
-	for evaluation in evaluations:
-		sheet_name = evaluation.answer_sheet
-		sheet = frappe.db.get_value(
-			"AI Education Answer Sheet",
-			sheet_name,
-			["student", "student_name", "assessment_plan", "course"],
-			as_dict=True,
-		) or {}
-		low_confidence = frappe.db.count(
-			"AI Education Evaluation Item",
-			filters={"parent": evaluation.name, "flags": ["like", "%requires_teacher_confirmation%"]},
-		)
-		enriched_evaluations.append({**evaluation, **(sheet or {}), "low_confidence_questions": low_confidence})
 
-	pending_count = sum(row.evaluation_status == "Pending Review" for row in evaluations)
-	under_review_count = sum(row.evaluation_status == "Under Review" for row in evaluations)
-	approved_count = sum(row.evaluation_status == "Approved" for row in evaluations)
-	published_count = sum(row.evaluation_status == "Published" for row in evaluations)
-	evaluated_sheet_count = sum(row.processing_status == "Evaluated" for row in sheets)
 
-	def averages(field):
-		grouped = {}
-		for row in enriched_evaluations:
-			if row.evaluation_status not in ("Approved", "Published") or not row.get(field):
-				continue
-			grouped.setdefault(row[field], []).append(float(row.percentage or 0))
-		return [
-			{field: key, "average_percentage": round(sum(values) / len(values), 2)}
-			for key, values in grouped.items()
-		]
+@frappe.whitelist()
+def extract_native_question_paper(assessment_plan, retry_queued=0, force=0):
+	return native_workflow.enqueue_assessment_plan_paper(
+		assessment_plan,
+		retry_queued=bool(cint(retry_queued)),
+		force=bool(cint(force)),
+	)
 
-	analytics = {
-		"course_averages": averages("course"),
-		"assessment_averages": averages("assessment_plan"),
-	}
-	return {
-		"counts": {
-			"courses_with_syllabuses": len({row.course for row in syllabuses if row.course}),
-			"syllabuses_completed": sum(row.processing_status == "Completed" for row in syllabuses),
-			"syllabuses_pending": sum(row.processing_status in ("Draft", "Queued", "Processing") for row in syllabuses),
-			"assessment_plans_with_papers": len({row.assessment_plan for row in papers if row.assessment_plan}),
-			"evaluations_pending_review": pending_count + under_review_count,
-			"approved_evaluations": approved_count,
-			"published_evaluations": published_count,
-			"answer_sheets": len(sheets),
-			"evaluated_sheets": evaluated_sheet_count,
-		},
-		"syllabuses": syllabuses,
-		"papers": papers,
-		"sheets": sheets,
-		"evaluations": enriched_evaluations,
-		"analytics": analytics,
-	}
+
+@frappe.whitelist()
+def generate_native_evaluation(assessment_plan, mode, student=None, retry_queued=0, force=0):
+	return native_workflow.generate_ai_evaluation(
+		assessment_plan,
+		mode,
+		student=student,
+		retry_queued=bool(cint(retry_queued)),
+		force=bool(cint(force)),
+	)
+
+
+@frappe.whitelist()
+def get_native_result_roster(assessment_plan, mode, student=None):
+	return native_workflow.get_result_roster(assessment_plan, mode, student)
+
+
+@frappe.whitelist()
+def get_native_result_review(assessment_result):
+	return native_workflow.get_result_review(assessment_result)
+
+
+@frappe.whitelist()
+def review_native_result(assessment_result, question_changes=None, approve=0):
+	return native_workflow.review_result(
+		assessment_result,
+		question_changes=question_changes,
+		approve=bool(cint(approve)),
+	)
 
 
 __all__ = [
@@ -490,13 +377,19 @@ __all__ = [
 	"get_evaluation",
 	"get_filter_options",
 	"get_students_for_assessment_plan",
+	"get_native_result_review",
+	"get_native_result_roster",
 	"knowledge_base",
 	"process_answer_sheet",
+	"process_course_syllabus",
 	"publish_evaluation",
 	"publish_paper",
+	"review_native_result",
 	"retry_syllabus_processing",
 	"set_teacher_override",
 	"start_answer_evaluation",
+	"generate_native_evaluation",
+	"extract_native_question_paper",
 	"syllabus_status",
 	"upload_answer_sheet",
 	"upload_question_paper",

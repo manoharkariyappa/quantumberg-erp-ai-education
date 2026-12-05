@@ -7,12 +7,54 @@ app_license = "mit"
 
 fixtures = [
 	{
+		"dt": "Custom Field",
+		"filters": [
+			["name", "in", [
+				"Course-custom_syllabus_file",
+				"Course-custom_syllabus_status",
+				"Course-custom_syllabus_chunks",
+				"Course-custom_syllabus_last_processed",
+				"Course-custom_syllabus_hash",
+				"Course-custom_syllabus_embedding_model",
+				"Course-custom_syllabus_error",
+				"Course-custom_syllabus_job_id",
+				"Assessment Plan-custom_question_paper",
+				"Assessment Plan-custom_question_paper_status",
+				"Assessment Plan-custom_question_count",
+				"Assessment Plan-custom_question_data",
+				"Assessment Plan-custom_question_paper_hash",
+				"Assessment Plan-custom_question_paper_error",
+				"Assessment Plan-custom_question_paper_job_id",
+				"Assessment Result-custom_answer_sheet",
+				"Assessment Result-custom_ai_evaluation_status",
+				"Assessment Result-custom_ai_review_question_count",
+				"Assessment Result-custom_ai_marks",
+				"Assessment Result-custom_ai_total_marks",
+				"Assessment Result-custom_ai_percentage",
+				"Assessment Result-custom_ai_feedback",
+				"Assessment Result-custom_ai_evaluation_details",
+				"Assessment Result-custom_ai_evaluated_on",
+				"Assessment Result-custom_ai_reviewed_by",
+				"Assessment Result-custom_ai_reviewed_on",
+				"Assessment Result-custom_ai_error",
+				"Assessment Result-custom_ai_job_id",
+				"Assessment Result-custom_ai_review_mode",
+			]],
+		],
+	},
+	{
 		"dt": "Role",
 		"filters": [
 			["name", "in", ["AI Education Teacher", "AI Education Reviewer"]],
 		],
 	},
 ]
+
+doctype_js = {
+	"Course": "public/js/education_form.js",
+	"Assessment Plan": "public/js/education_form.js",
+	"Assessment Result": "public/js/education_form.js",
+}
 
 # Apps
 # ------------------
