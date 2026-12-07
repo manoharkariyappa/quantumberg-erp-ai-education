@@ -832,7 +832,7 @@ def _validated_confidence(response, number, stage):
 	return max(0.0, min(1.0, confidence))
 
 
-def _extract_evaluation_input(result, plan):
+def _extract_evaluation_input(result):
 	answer_text = _extract_file_text(
 		result.custom_answer_sheet,
 		anonymize=True,
@@ -845,28 +845,14 @@ def _extract_evaluation_input(result, plan):
 	if not answer_text:
 		raise ProviderError("No readable answers were found in the uploaded answer sheet.")
 
-	paper_text = ""
-	if plan.custom_question_paper:
-		try:
-			paper_text = _extract_file_text(
-				plan.custom_question_paper,
-				allowed_extensions={".pdf", ".png", ".jpg", ".jpeg", ".webp"},
-			)["text"]
-		except Exception as exc:
-			frappe.logger("quantumberg_ai_education").warning(
-				{"event": "live_question_paper_read_failed", "plan": plan.name, "error": str(exc)[:500]}
-			)
-
 	response = generate_json(
-		"Read the question paper and the student's answer sheet. Match every visible answer "
-		"to the corresponding numbered question. Extract the exact question text and use printed "
-		"maximum marks only when clearly visible. If marks are not visible, set maximum_marks to "
-		"null and do not invent marks. If no question paper text is available, extract numbered "
-		"questions visible in the answer sheet. Do not grade in this step.\n\n"
-		f"Question paper:\n{paper_text or '[Not available]'}\n\n"
+		"Read the student's answer sheet directly. Extract every visible numbered question "
+		"and its corresponding student answer. Use maximum marks only when clearly printed on "
+		"the answer sheet or accompanying question text. If marks are not visible, set "
+		"maximum_marks to null and do not invent marks. Do not grade in this step.\n\n"
 		f"Student answer sheet:\n{answer_text}",
 		"You are an examiner extracting question and student-answer structure directly from "
-		"uploaded documents. Never infer a student's identity or invent missing questions.",
+		"the uploaded answer sheet. Never infer a student's identity or invent missing questions.",
 		DIRECT_EVALUATION_INPUT_SCHEMA,
 	)
 	rows = response.get("questions") if isinstance(response, dict) else response
@@ -921,7 +907,7 @@ def process_assessment_result(result_name, processing_job_id=None):
 	)
 	frappe.db.commit()
 	try:
-		questions = _extract_evaluation_input(result, plan)
+		questions = _extract_evaluation_input(result)
 		answers = {
 			str(question["question_number"]): {
 				"student_answer": question["student_answer"],
