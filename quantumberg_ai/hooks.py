@@ -39,13 +39,23 @@ fixtures = [
 				"Assessment Result-custom_ai_error",
 				"Assessment Result-custom_ai_job_id",
 				"Assessment Result-custom_ai_review_mode",
+				"Assessment Result-custom_ai_evaluator",
+				"Assessment Result-custom_ai_requires_moderation",
+				"Assessment Result-custom_ai_moderated_by",
+				"Assessment Result-custom_ai_moderated_on",
 			]],
 		],
 	},
 	{
 		"dt": "Role",
 		"filters": [
-			["name", "in", ["AI Education Teacher", "AI Education Reviewer"]],
+			["name", "in", [
+				"AI Education Teacher",
+				"AI Education Reviewer",
+				"Exam Controller",
+				"Head Examiner",
+				"Evaluator",
+			]],
 		],
 	},
 ]

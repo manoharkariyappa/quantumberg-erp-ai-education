@@ -22,6 +22,8 @@ The default Google AI Studio embedding model is `gemini-embedding-001` with 768 
 
 Upload and process the Course syllabus and Assessment Plan question paper before generating evaluations. The dashboard can queue one student's result or all results in the Assessment Plan's Student Group. Evaluations remain in **Pending Review** until a teacher reviews the question-level evidence, adjusts marks or feedback if needed, and approves them. Approval does not submit or publish the native Assessment Result.
 
+For exam operations, the app also ships **Exam Controller**, **Head Examiner**, and **Evaluator** roles. Bulk scripts can be uploaded through **Exam Batch Upload**; QR pages containing `ROLL:<student-id>` are matched to native Assessment Results and private answer-sheet files. Approximately 15% of generated evaluations are randomly routed for mandatory moderation, and the review workspace masks student identity for Evaluator-only sessions.
+
 ### Contributing
 
 This app uses `pre-commit` for code formatting and linting. Please [install pre-commit](https://pre-commit.com/#installation) and enable it for this repository:

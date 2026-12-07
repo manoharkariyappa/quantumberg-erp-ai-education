@@ -9,6 +9,9 @@ readme = "README.md"
 dynamic = ["version"]
 dependencies = [
     "psycopg[binary]>=3.2",
+    "PyMuPDF>=1.24.0",
+    "pyzbar>=0.1.9",
+    "Pillow>=10.0.0",
     # "frappe~=16.0.0" # Installed and managed by bench.
 ]
 

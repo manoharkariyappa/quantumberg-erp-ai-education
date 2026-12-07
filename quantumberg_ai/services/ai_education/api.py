@@ -4,16 +4,22 @@ Every method explicitly rejects Guest sessions and checks Frappe document
 permissions before doing any work.
 """
 
+import io
+import re
+import zipfile
+
 import frappe
 from frappe.utils import cint, flt, now
+from frappe.utils.file_manager import save_file
 
 from . import evaluation as evaluation_service
 from . import ingestion as ingestion_service
 from . import native_workflow
 from . import question_paper as paper_service
 from . import retrieval
-from .documents import get_file_document
+from .documents import get_file_document, validate_upload
 from .permissions import check_doc, check_doctype, require_reviewer, require_teacher, require_user
+from .settings import get_max_file_size_mb
 
 
 @frappe.whitelist()
@@ -179,7 +185,17 @@ def get_filter_options():
 		"student_groups": frappe.get_list("Student Group", fields=["name", "student_group_name"], order_by="student_group_name", limit_page_length=500),
 		"assessment_plans": frappe.get_list(
 			"Assessment Plan",
-			fields=["name", "assessment_name", "course", "program", "academic_year", "student_group"],
+			fields=[
+				"name",
+				"assessment_name",
+				"course",
+				"program",
+				"academic_year",
+				"student_group",
+				"maximum_assessment_score",
+				"custom_question_paper",
+				"custom_question_paper_status",
+			],
 			order_by="schedule_date desc",
 			limit_page_length=500,
 		),
@@ -268,28 +284,219 @@ def upload_question_paper(assessment_plan, file_url, title=None, duration_minute
 
 
 @frappe.whitelist()
-def upload_answer_sheet(assessment_result, file_url):
+def upload_answer_sheet(
+	assessment_result=None,
+	file_url=None,
+	assessment_plan=None,
+	student=None,
+	question_paper=None,
+):
+	# Older Desk clients send a separate paper ID; native evaluation uses the paper on the plan.
 	require_teacher()
-	doc = check_doc(frappe.get_doc("Assessment Result", assessment_result), "write")
 	if not file_url:
 		frappe.throw("Select a PDF or image answer sheet.")
-	get_file_document(file_url)
-	doc.custom_answer_sheet = file_url
-	doc.custom_ai_evaluation_status = "Not Started"
-	doc.custom_ai_review_question_count = 0
-	doc.custom_ai_marks = None
-	doc.custom_ai_total_marks = None
-	doc.custom_ai_percentage = None
-	doc.custom_ai_feedback = None
-	doc.custom_ai_evaluation_details = None
-	doc.custom_ai_error = None
-	doc.custom_ai_job_id = None
-	doc.custom_ai_reviewed_by = None
-	doc.custom_ai_reviewed_on = None
-	doc.custom_ai_evaluated_on = None
-	doc.custom_ai_review_mode = None
-	doc.save()
+	file_doc = get_file_document(file_url)
+	extension, _mime_type = validate_upload(file_doc.file_name, file_doc.get_content())
+	if extension not in (".pdf", ".png", ".jpg", ".jpeg"):
+		frappe.throw("Answer sheets must be PDF, PNG or JPEG files.")
+	if assessment_result:
+		doc = check_doc(frappe.get_doc("Assessment Result", assessment_result), "write")
+		if assessment_plan and doc.assessment_plan != assessment_plan:
+			frappe.throw("The Assessment Result does not belong to the selected Assessment Plan.")
+		if student and doc.student != student:
+			frappe.throw("The Assessment Result does not belong to the selected Student.")
+	else:
+		if not assessment_plan or not student:
+			frappe.throw("Select a Student Assessment Result, or provide both Assessment Plan and Student.")
+		doc = _get_or_create_native_result(assessment_plan, student)
+
+	values = {
+		"custom_answer_sheet": file_url,
+		"custom_ai_evaluation_status": "Not Started",
+		"custom_ai_review_question_count": 0,
+		"custom_ai_marks": None,
+		"custom_ai_total_marks": None,
+		"custom_ai_percentage": None,
+		"custom_ai_feedback": None,
+		"custom_ai_evaluation_details": None,
+		"custom_ai_error": None,
+		"custom_ai_job_id": None,
+		"custom_ai_reviewed_by": None,
+		"custom_ai_reviewed_on": None,
+		"custom_ai_evaluated_on": None,
+		"custom_ai_review_mode": None,
+	}
+	frappe.db.set_value("Assessment Result", doc.name, values)
 	return {"status": "uploaded", "assessment_result": doc.name}
+
+
+def _get_or_create_native_result(assessment_plan, student):
+	plan = check_doc(frappe.get_doc("Assessment Plan", assessment_plan), "read")
+	check_doc(frappe.get_doc("Student", student), "read")
+	if plan.student_group and not frappe.db.exists(
+		"Student Group Student",
+		{"parent": plan.student_group, "student": student, "active": 1},
+	):
+		frappe.throw("The selected Student is not an active member of this Assessment Plan's Student Group.")
+	results = frappe.get_list(
+		"Assessment Result",
+		filters={
+			"assessment_plan": plan.name,
+			"student": student,
+			"docstatus": ["!=", 2],
+		},
+		fields=["name"],
+		limit_page_length=1,
+	)
+	if results:
+		return check_doc(frappe.get_doc("Assessment Result", results[0].name), "write")
+
+	check_doctype("Assessment Result", "create")
+	if not plan.assessment_criteria:
+		frappe.throw("The Assessment Plan has no criteria to initialize a native Assessment Result.")
+	doc = frappe.new_doc("Assessment Result")
+	doc.update(
+		{
+			"assessment_plan": plan.name,
+			"student": student,
+			"student_group": plan.student_group,
+			"course": plan.course,
+			"program": plan.program,
+			"academic_year": plan.academic_year,
+			"academic_term": plan.academic_term,
+			"assessment_group": plan.assessment_group,
+			"grading_scale": plan.grading_scale,
+			"maximum_score": plan.maximum_assessment_score,
+			"details": [
+				{
+					"assessment_criteria": row.assessment_criteria,
+					"maximum_score": row.maximum_score,
+					"score": 0,
+				}
+				for row in plan.assessment_criteria
+			],
+		}
+	)
+	doc.insert()
+	return check_doc(doc, "write")
+
+
+def _match_student_from_filename(filename, students):
+	stem = re.sub(r"[^a-z0-9]+", "", filename.rsplit("/", 1)[-1].rsplit(".", 1)[0].casefold())
+	candidates = {}
+	for student in students:
+		for alias in (student.student, student.student_name or ""):
+			normalized = re.sub(r"[^a-z0-9]+", "", alias.casefold())
+			if len(normalized) >= 3 and stem.startswith(normalized):
+				candidates[student.student] = max(candidates.get(student.student, 0), len(normalized))
+	if not candidates:
+		return None
+	sorted_candidates = sorted(
+		((length, student) for student, length in candidates.items()),
+		reverse=True,
+	)
+	if len(sorted_candidates) > 1 and sorted_candidates[0][0] == sorted_candidates[1][0]:
+		return None
+	return sorted_candidates[0][1]
+
+
+@frappe.whitelist()
+def bulk_upload_answer_sheets(assessment_plan, file_url):
+	"""Import ZIP entries named with the Student ID or Student Name into native results."""
+
+	require_teacher()
+	plan = check_doc(frappe.get_doc("Assessment Plan", assessment_plan), "read")
+	if not plan.student_group:
+		frappe.throw("Bulk upload requires an Assessment Plan with a Student Group.")
+	file_doc = get_file_document(file_url)
+	if not file_doc.file_name.lower().endswith(".zip"):
+		frappe.throw("Select a ZIP archive of student answer sheets.")
+	archive_content = file_doc.get_content()
+	if isinstance(archive_content, str):
+		archive_content = archive_content.encode("utf-8")
+	if len(archive_content) > get_max_file_size_mb() * 1024 * 1024:
+		frappe.throw(f"The ZIP archive exceeds the {get_max_file_size_mb()} MB upload limit.")
+	try:
+		archive = zipfile.ZipFile(io.BytesIO(archive_content))
+	except zipfile.BadZipFile:
+		frappe.throw("The uploaded file is not a valid ZIP archive.")
+
+	students = frappe.get_all(
+		"Student Group Student",
+		filters={"parent": plan.student_group, "active": 1},
+		fields=["student", "student_name"],
+		order_by="group_roll_number asc",
+		limit_page_length=1000,
+	)
+	if not students:
+		frappe.throw("No active students are enrolled in this Student Group.")
+	members = [item for item in archive.infolist() if not item.is_dir()]
+	if len(members) > 200:
+		frappe.throw("A ZIP archive can contain at most 200 answer sheets.")
+	total_size = sum(item.file_size for item in members)
+	if total_size > 250 * 1024 * 1024:
+		frappe.throw("The uncompressed answer sheets exceed the 250 MB import limit.")
+
+	uploaded = []
+	skipped = []
+	seen_students = set()
+	for item in members:
+		filename = item.filename
+		if filename.startswith("/") or ".." in filename.replace("\\", "/").split("/"):
+			skipped.append({"file": filename, "reason": "unsafe_path"})
+			continue
+		student_name = _match_student_from_filename(filename, students)
+		if not student_name:
+			skipped.append({"file": filename, "reason": "student_not_matched"})
+			continue
+		if student_name in seen_students:
+			skipped.append({"file": filename, "reason": "duplicate_student"})
+			continue
+		base_name = filename.rsplit("/", 1)[-1]
+		try:
+			data = archive.read(item)
+			validate_upload(base_name, data)
+		except (frappe.ValidationError, RuntimeError, zipfile.BadZipFile) as exc:
+			skipped.append({"file": filename, "reason": str(exc)[:250]})
+			continue
+
+		result = _get_or_create_native_result(plan.name, student_name)
+		attached_file = save_file(
+			base_name,
+			data,
+			"Assessment Result",
+			result.name,
+			is_private=1,
+		)
+		frappe.db.set_value(
+			"Assessment Result",
+			result.name,
+			{
+				"custom_answer_sheet": attached_file.file_url,
+				"custom_ai_evaluation_status": "Not Started",
+				"custom_ai_review_question_count": 0,
+				"custom_ai_marks": None,
+				"custom_ai_total_marks": None,
+				"custom_ai_percentage": None,
+				"custom_ai_feedback": None,
+				"custom_ai_evaluation_details": None,
+				"custom_ai_error": None,
+				"custom_ai_job_id": None,
+				"custom_ai_reviewed_by": None,
+				"custom_ai_reviewed_on": None,
+				"custom_ai_evaluated_on": None,
+				"custom_ai_review_mode": None,
+			},
+		)
+		uploaded.append({"student": student_name, "assessment_result": result.name})
+		seen_students.add(student_name)
+
+	return {
+		"status": "uploaded",
+		"assessment_plan": plan.name,
+		"uploaded": uploaded,
+		"skipped": skipped,
+	}
 
 
 @frappe.whitelist()
@@ -390,6 +597,7 @@ __all__ = [
 	"start_answer_evaluation",
 	"generate_native_evaluation",
 	"extract_native_question_paper",
+	"bulk_upload_answer_sheets",
 	"syllabus_status",
 	"upload_answer_sheet",
 	"upload_question_paper",

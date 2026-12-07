@@ -1,10 +1,11 @@
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import frappe
 
 from frappe.tests.utils import FrappeTestCase
 
 from quantumberg_ai.services.ai_education import native_workflow
+from quantumberg_ai.services.ai_education import api as education_api
 from quantumberg_ai.services.ai_education.evaluation import (
 	enqueue_answer_processing,
 	sanitize_student_text,
@@ -78,6 +79,74 @@ class TestAIEducationIntegration(FrappeTestCase):
 		self.assertFalse(result["reference_answer"])
 		self.assertTrue(result["teacher_review_required"])
 		self.assertIn("insufficient_syllabus_support", result["flags"])
+
+	def test_question_scores_are_verified_and_disagreements_are_re_evaluated(self):
+		def grading_response(marks):
+			return {
+				"sufficient_syllabus_support": True,
+				"reference_answer": "Supported answer",
+				"evaluation": "Partially Correct",
+				"awarded_marks": marks,
+				"confidence": 0.9,
+				"explanation": f"Evidence supports {marks} marks.",
+				"feedback": "Review the evidence.",
+			}
+
+		question = {
+			"question_number": "1",
+			"question_type": "Short answer",
+			"question_text": "Explain the concept.",
+			"maximum_marks": 4,
+		}
+		answer = {"student_answer": "An answer", "ocr_confidence": 0.9}
+		source = [{"similarity": 0.9, "content": "Relevant syllabus text."}]
+
+		with (
+			patch(
+				"quantumberg_ai.services.ai_education.native_workflow.retrieve_course_chunks",
+				return_value=source,
+			),
+			patch(
+				"quantumberg_ai.services.ai_education.native_workflow.get_similarity_threshold",
+				return_value=0.5,
+			),
+			patch(
+				"quantumberg_ai.services.ai_education.native_workflow.generate_json",
+				side_effect=[grading_response(3), grading_response(3.5)],
+			) as generate_json,
+		):
+			agreed = native_workflow._evaluate_question("COURSE-1", question, answer, [])
+
+		self.assertEqual(generate_json.call_count, 2)
+		self.assertEqual(agreed["primary_marks"], 3)
+		self.assertEqual(agreed["verification_marks"], 3.5)
+		self.assertEqual(agreed["awarded_marks"], 3.25)
+		self.assertNotIn("evaluation_disagreement", agreed["flags"])
+
+		with (
+			patch(
+				"quantumberg_ai.services.ai_education.native_workflow.retrieve_course_chunks",
+				return_value=source,
+			),
+			patch(
+				"quantumberg_ai.services.ai_education.native_workflow.get_similarity_threshold",
+				return_value=0.5,
+			),
+			patch(
+				"quantumberg_ai.services.ai_education.native_workflow.generate_json",
+				side_effect=[
+					grading_response(4),
+					grading_response(0),
+					grading_response(2.5),
+				],
+			) as generate_json,
+		):
+			disagreed = native_workflow._evaluate_question("COURSE-1", question, answer, [])
+
+		self.assertEqual(generate_json.call_count, 3)
+		self.assertEqual(disagreed["awarded_marks"], 2.5)
+		self.assertIn("evaluation_disagreement", disagreed["flags"])
+		self.assertIn("requires_teacher_review", disagreed["flags"])
 
 	@patch("quantumberg_ai.services.ai_education.native_workflow.embedding_model_key", return_value="Google AI Studio:gemini-embedding-001:768")
 	@patch("quantumberg_ai.services.ai_education.native_workflow.frappe.db.commit")
@@ -154,3 +223,112 @@ class TestAIEducationIntegration(FrappeTestCase):
 	def test_unknown_extracted_question_type_fails_explicitly(self):
 		with self.assertRaises(ProviderError):
 			native_workflow._normalize_question_type("unrecognized")
+
+	@patch("quantumberg_ai.services.ai_education.api.frappe.db.set_value")
+	@patch("quantumberg_ai.services.ai_education.api.validate_upload")
+	@patch("quantumberg_ai.services.ai_education.api.get_file_document")
+	@patch(
+		"quantumberg_ai.services.ai_education.api.frappe.get_list",
+		return_value=[frappe._dict(name="RES-1")],
+	)
+	@patch(
+		"quantumberg_ai.services.ai_education.api.check_doc",
+		side_effect=lambda doc, _permission: doc,
+	)
+	@patch("quantumberg_ai.services.ai_education.api.frappe.get_doc")
+	@patch("quantumberg_ai.services.ai_education.api.require_teacher")
+	def test_legacy_answer_upload_payload_maps_to_native_result(
+		self,
+		_require_teacher,
+		get_doc,
+		_check_doc,
+		_get_list,
+		_get_file_document,
+		_validate_upload,
+		set_value,
+	):
+		_validate_upload.return_value = (".png", "image/png")
+		result = frappe._dict(
+			name="RES-1",
+			assessment_plan="PLAN-1",
+			student="STUDENT-1",
+		)
+		get_doc.side_effect = lambda doctype, name: (
+			frappe._dict(name=name)
+			if doctype in ("Assessment Plan", "Student")
+			else result
+		)
+
+		response = education_api.upload_answer_sheet(
+			assessment_plan="PLAN-1",
+			question_paper="legacy-paper-id",
+			student="STUDENT-1",
+			file_url="/files/answers.png",
+		)
+
+		self.assertEqual(response, {"status": "uploaded", "assessment_result": "RES-1"})
+		self.assertEqual(set_value.call_args.args[0:2], ("Assessment Result", "RES-1"))
+		self.assertEqual(set_value.call_args.args[2]["custom_answer_sheet"], "/files/answers.png")
+
+	@patch("quantumberg_ai.services.ai_education.api.frappe.db.set_value")
+	@patch("quantumberg_ai.services.ai_education.api.validate_upload")
+	@patch("quantumberg_ai.services.ai_education.api.get_file_document")
+	@patch("quantumberg_ai.services.ai_education.api.frappe.db.exists", return_value=True)
+	@patch("quantumberg_ai.services.ai_education.api.frappe.get_list", return_value=[])
+	@patch("quantumberg_ai.services.ai_education.api.check_doctype")
+	@patch(
+		"quantumberg_ai.services.ai_education.api.check_doc",
+		side_effect=lambda doc, _permission: doc,
+	)
+	@patch("quantumberg_ai.services.ai_education.api.frappe.new_doc")
+	@patch("quantumberg_ai.services.ai_education.api.frappe.get_doc")
+	@patch("quantumberg_ai.services.ai_education.api.require_teacher")
+	def test_legacy_answer_upload_creates_missing_native_result(
+		self,
+		_require_teacher,
+		get_doc,
+		new_doc,
+		_check_doc,
+		check_doctype,
+		_get_list,
+		_exists,
+		_get_file_document,
+		_validate_upload,
+		set_value,
+	):
+		_validate_upload.return_value = (".png", "image/png")
+		plan = frappe._dict(
+			name="PLAN-1",
+			student_group="GROUP-1",
+			course="COURSE-1",
+			program="PROGRAM-1",
+			academic_year="YEAR-1",
+			academic_term="TERM-1",
+			assessment_group="GROUP-ASSESSMENT",
+			grading_scale="SCALE-1",
+			maximum_assessment_score=10,
+			assessment_criteria=[
+				frappe._dict(assessment_criteria="CRITERION-1", maximum_score=10),
+			],
+		)
+		doc = frappe._dict(name="NEW-RES-1")
+		doc.insert = Mock()
+		get_doc.side_effect = lambda doctype, name: (
+			plan if doctype == "Assessment Plan" else frappe._dict(name=name)
+		)
+		new_doc.return_value = doc
+
+		response = education_api.upload_answer_sheet(
+			assessment_plan="PLAN-1",
+			student="STUDENT-1",
+			file_url="/files/answers.png",
+		)
+
+		self.assertEqual(response["assessment_result"], "NEW-RES-1")
+		check_doctype.assert_called_once_with("Assessment Result", "create")
+		doc.insert.assert_called_once()
+		self.assertEqual(
+			doc.details,
+			[{"assessment_criteria": "CRITERION-1", "maximum_score": 10, "score": 0}],
+		)
+		self.assertEqual(set_value.call_args.args[2]["custom_answer_sheet"], "/files/answers.png")

@@ -6,6 +6,7 @@ import json
 import math
 import mimetypes
 import re
+import random
 import uuid
 
 import frappe
@@ -15,7 +16,7 @@ from pypdf import PdfReader
 from . import evaluation as legacy_evaluation
 from .documents import content_hash, normalize_text, read_upload, redact_header, split_document_into_chunks, validate_upload
 from .llm import ProviderError, embedding_model_key, generate_content, generate_json
-from .permissions import check_doc, require_reviewer, require_teacher
+from .permissions import check_doc, get_roles, require_reviewer, require_teacher
 from .settings import (
 	get_chunk_overlap_tokens,
 	get_chunk_token_target,
@@ -577,6 +578,7 @@ def generate_ai_evaluation(assessment_plan, mode, student=None, retry_queued=Fal
 			continue
 
 		job_id = f"qai_assessment_result_{uuid.uuid4().hex}"
+		requires_moderation = random.random() < 0.15
 		frappe.db.set_value(
 			"Assessment Result",
 			result.name,
@@ -586,6 +588,7 @@ def generate_ai_evaluation(assessment_plan, mode, student=None, retry_queued=Fal
 				"custom_ai_error": None,
 				"custom_ai_job_id": job_id,
 				"custom_ai_review_mode": mode,
+				"custom_ai_requires_moderation": 1 if requires_moderation else 0,
 			},
 			update_modified=False,
 		)
@@ -717,6 +720,11 @@ def _evaluate_question(course, question, answer, paper_warnings):
 			"syllabus_sources": [],
 			"evaluation": "Requires Teacher Review",
 			"awarded_marks": 0.0,
+			"primary_marks": 0.0,
+			"verification_marks": None,
+			"verification_confidence": None,
+			"verification_explanation": "Verification skipped because syllabus evidence was insufficient.",
+			"reevaluation_explanation": "No recommendation generated without syllabus evidence.",
 			"confidence": 0.0,
 			"explanation": "No sufficiently relevant syllabus passage was found; AI did not invent a reference answer.",
 			"feedback": "Please review this answer and the relevant syllabus manually.",
@@ -742,22 +750,66 @@ def _evaluate_question(course, question, answer, paper_warnings):
 		"You are a careful examiner. Explain each awarded mark with evidence from the provided syllabus only.",
 		QUESTION_EVALUATION_SCHEMA,
 	)
-	try:
-		raw_marks = float(response.get("awarded_marks", 0))
-		raw_confidence = float(response.get("confidence", 0))
-	except (TypeError, ValueError) as exc:
-		raise ProviderError(f"AI returned invalid marks or confidence for question {number}.") from exc
-	if not math.isfinite(raw_marks) or not math.isfinite(raw_confidence):
-		raise ProviderError(f"AI returned non-finite marks or confidence for question {number}.")
-	marks = max(0.0, min(maximum, raw_marks))
-	confidence = max(0.0, min(1.0, raw_confidence))
-	if not response.get("sufficient_syllabus_support"):
-		marks = 0.0
-		flags.append("insufficient_syllabus_support")
-	if confidence < 0.6:
-		flags.append("low_ai_confidence")
+	primary_marks = _validated_awarded_marks(response, maximum, number, "primary evaluation")
+	primary_confidence = _validated_confidence(response, number, "primary evaluation")
+	verification = generate_json(
+		"Independently grade the student's response using only the supplied syllabus passages. "
+		"Do not infer, solve beyond the evidence, or see/imitate another evaluator's marks. "
+		"Use semantic correctness and justified partial credit. Return the evidence-supported "
+		"reference answer, marks, confidence, explanation, and feedback. Do not exceed maximum marks.\n\n"
+		f"Question {number} ({question['question_type']}): {question['question_text']}\n"
+		f"Maximum marks: {maximum:g}\n"
+		f"Student answer: {student_answer or '[No answer provided]'}\n\n"
+		f"Syllabus passages:\n{context}",
+		"You are an independent second examiner. Grade from the answer and syllabus, without assumptions.",
+		QUESTION_EVALUATION_SCHEMA,
+	)
+	verification_marks = _validated_awarded_marks(verification, maximum, number, "independent verification")
+	verification_confidence = _validated_confidence(verification, number, "independent verification")
+	difference = abs(primary_marks - verification_marks)
+	disagreement_limit = max(0.5, maximum * 0.15)
+	flags.extend(
+		flag
+		for flag, condition in (
+			("insufficient_syllabus_support", not response.get("sufficient_syllabus_support")),
+			("verification_insufficient_syllabus_support", not verification.get("sufficient_syllabus_support")),
+			("low_ai_confidence", primary_confidence < 0.6 or verification_confidence < 0.6),
+			("evaluation_disagreement", difference > disagreement_limit),
+		)
+		if condition
+	)
+	recommendation = None
+	if difference > disagreement_limit:
+		recommendation = generate_json(
+			"Resolve this grading disagreement as a senior examiner. Use only the syllabus "
+			"passages and student answer; do not reward unsupported claims. Review both proposed "
+			"scores, choose a defensible final score with partial credit where justified, and "
+			"explain the decision. Never exceed maximum marks.\n\n"
+			f"Question {number}: {question['question_text']}\n"
+			f"Maximum marks: {maximum:g}\n"
+			f"Student answer: {student_answer or '[No answer provided]'}\n"
+			f"Primary score: {primary_marks:g}/{maximum:g}; {response.get('explanation', '')}\n"
+			f"Independent score: {verification_marks:g}/{maximum:g}; {verification.get('explanation', '')}\n\n"
+			f"Syllabus passages:\n{context}",
+			"You are the final examiner. Resolve conflicting evaluations transparently and conservatively.",
+			QUESTION_EVALUATION_SCHEMA,
+		)
+		final_marks = _validated_awarded_marks(recommendation, maximum, number, "final re-evaluation")
+		final_confidence = _validated_confidence(recommendation, number, "final re-evaluation")
+		if not recommendation.get("sufficient_syllabus_support"):
+			final_marks = 0.0
+			flags.append("final_recommendation_insufficient_support")
+		if final_confidence < 0.6:
+			flags.append("low_final_recommendation_confidence")
+	else:
+		final_marks = round((primary_marks + verification_marks) / 2, 2)
+		final_confidence = min(primary_confidence, verification_confidence)
+
+	if not response.get("sufficient_syllabus_support") or not verification.get("sufficient_syllabus_support"):
+		final_marks = 0.0
 	if flags:
 		flags.append("requires_teacher_review")
+	final_response = recommendation or response
 	return {
 		"question_number": number,
 		"question_type": question["question_type"],
@@ -778,15 +830,47 @@ def _evaluate_question(course, question, answer, paper_warnings):
 			}
 			for source in supported_sources
 		],
-		"evaluation": response.get("evaluation") or "Requires Teacher Review",
-		"awarded_marks": round(marks, 2),
-		"confidence": round(confidence, 4),
+		"evaluation": final_response.get("evaluation") or "Requires Teacher Review",
+		"awarded_marks": round(final_marks, 2),
+		"primary_marks": round(primary_marks, 2),
+		"verification_marks": round(verification_marks, 2),
+		"verification_confidence": round(verification_confidence, 4),
+		"verification_explanation": str(verification.get("explanation") or "")[:3000],
+		"reevaluation_explanation": str(
+			(recommendation or {}).get("explanation")
+			or "Primary and independent verification scores were in agreement."
+		)[:3000],
+		"confidence": round(final_confidence, 4),
 		"explanation": str(response.get("explanation") or "")[:3000],
-		"feedback": str(response.get("feedback") or "")[:3000],
+		"feedback": str(final_response.get("feedback") or "")[:3000],
 		"teacher_review_required": bool(flags),
 		"flags": sorted(set(flags)),
 		"ocr_confidence": (answer or {}).get("ocr_confidence", 0.0),
 	}
+
+
+def _validated_awarded_marks(response, maximum, number, stage):
+	if not isinstance(response, dict) or not response.get("sufficient_syllabus_support"):
+		return 0.0
+	try:
+		marks = float(response.get("awarded_marks"))
+	except (TypeError, ValueError) as exc:
+		raise ProviderError(f"AI returned invalid marks for question {number} during {stage}.") from exc
+	if not math.isfinite(marks):
+		raise ProviderError(f"AI returned non-finite marks for question {number} during {stage}.")
+	return round(max(0.0, min(maximum, marks)), 2)
+
+
+def _validated_confidence(response, number, stage):
+	if not isinstance(response, dict):
+		raise ProviderError(f"AI returned an invalid response for question {number} during {stage}.")
+	try:
+		confidence = float(response.get("confidence"))
+	except (TypeError, ValueError) as exc:
+		raise ProviderError(f"AI returned invalid confidence for question {number} during {stage}.") from exc
+	if not math.isfinite(confidence):
+		raise ProviderError(f"AI returned non-finite confidence for question {number} during {stage}.")
+	return max(0.0, min(1.0, confidence))
 
 
 def process_assessment_result(result_name, processing_job_id=None):
@@ -885,13 +969,45 @@ def get_result_roster(assessment_plan, mode, student=None):
 	if mode == "Entire Student Group" and not plan.student_group:
 		frappe.throw("The Assessment Plan has no Student Group.")
 	rows = _assessment_results(plan, mode, student)
+	if mode == "Entire Student Group":
+		group_students = frappe.get_all(
+			"Student Group Student",
+			filters={"parent": plan.student_group, "active": 1},
+			fields=["student", "student_name", "group_roll_number"],
+			order_by="group_roll_number asc",
+			limit_page_length=1000,
+		)
+		results_by_student = {row.student: row for row in rows}
+		return [
+			{
+				"name": results_by_student.get(item.student, {}).get("name"),
+				"assessment_result": results_by_student.get(item.student, {}).get("name"),
+				"student": item.student,
+				"student_name": item.student_name,
+				"student_group": plan.student_group,
+				"group_roll_number": item.group_roll_number,
+				"has_answer_sheet": bool(
+					results_by_student.get(item.student, {}).get("custom_answer_sheet")
+				),
+				"answer_sheet": results_by_student.get(item.student, {}).get("custom_answer_sheet"),
+				"status": results_by_student.get(item.student, {}).get("custom_ai_evaluation_status")
+				or "Not Started",
+				"marks": results_by_student.get(item.student, {}).get("custom_ai_marks"),
+				"total_marks": results_by_student.get(item.student, {}).get("custom_ai_total_marks"),
+				"percentage": results_by_student.get(item.student, {}).get("custom_ai_percentage"),
+				"error": results_by_student.get(item.student, {}).get("custom_ai_error"),
+			}
+			for item in group_students
+		]
 	return [
 		{
 			"name": row.name,
+			"assessment_result": row.name,
 			"student": row.student,
 			"student_name": row.student_name,
 			"student_group": row.student_group,
 			"has_answer_sheet": bool(row.custom_answer_sheet),
+			"answer_sheet": row.get("custom_answer_sheet"),
 			"status": row.custom_ai_evaluation_status or "Not Started",
 			"marks": row.get("custom_ai_marks"),
 			"total_marks": row.get("custom_ai_total_marks"),
@@ -930,6 +1046,9 @@ def review_result(result_name, question_changes=None, approve=False):
 	result = check_doc(frappe.get_doc("Assessment Result", result_name), "write")
 	if result.custom_ai_evaluation_status not in ("Pending Review", "Completed"):
 		frappe.throw("Only completed evaluations awaiting review can be approved.")
+	if approve and cint(result.custom_ai_requires_moderation):
+		if not {"Head Examiner", "Exam Controller", "System Manager"} & get_roles():
+			frappe.throw("This evaluation requires approval by a Head Examiner or Exam Controller.")
 	try:
 		details = json.loads(result.custom_ai_evaluation_details or "{}")
 	except (TypeError, ValueError) as exc:
@@ -1002,6 +1121,8 @@ def review_result(result_name, question_changes=None, approve=False):
 			"custom_ai_evaluation_details": json.dumps(details, ensure_ascii=False),
 			"custom_ai_reviewed_by": frappe.session.user if approve else None,
 			"custom_ai_reviewed_on": now() if approve else None,
+			"custom_ai_moderated_by": frappe.session.user if approve and cint(result.custom_ai_requires_moderation) else None,
+			"custom_ai_moderated_on": now() if approve and cint(result.custom_ai_requires_moderation) else None,
 		},
 		update_modified=False,
 	)

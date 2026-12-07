@@ -13,7 +13,10 @@
  "roles": [
   {"role": "System Manager"},
   {"role": "AI Education Teacher"},
-  {"role": "AI Education Reviewer"}
+  {"role": "AI Education Reviewer"},
+  {"role": "Exam Controller"},
+  {"role": "Head Examiner"},
+  {"role": "Evaluator"}
  ],
  "script": null,
  "standard": "Yes",

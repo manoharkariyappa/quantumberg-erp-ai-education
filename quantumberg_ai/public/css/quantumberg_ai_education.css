@@ -718,6 +718,555 @@
 	font-size: 11px;
 }
 
+.qai-dashboard.qai-is-evaluation .qai-hero,
+.qai-dashboard.qai-is-evaluation .qai-filters,
+.qai-dashboard.qai-is-evaluation .qai-actions {
+	display: none;
+}
+
+.qai-dashboard.qai-is-evaluation .qai-tabs {
+	margin-bottom: 10px;
+}
+
+.qai-eval-workbench {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.qai-eval-header {
+	padding: 14px 16px;
+	background: linear-gradient(110deg, #f8f4ff, #fff);
+	border: 1px solid #e8defe;
+	border-radius: 14px;
+}
+
+.qai-eval-title {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin-bottom: 12px;
+}
+
+.qai-eval-title-icon {
+	display: grid;
+	width: 37px;
+	height: 37px;
+	place-items: center;
+	color: #fff;
+	background: linear-gradient(145deg, #743fe3, #a23cc2);
+	border-radius: 11px;
+	font-size: 21px;
+}
+
+.qai-eval-title h1 {
+	margin: 0;
+	color: #24124f;
+	font-size: 21px;
+	font-weight: 750;
+}
+
+.qai-eval-title p {
+	margin: 2px 0 0;
+	color: #66637c;
+	font-size: 11px;
+}
+
+.qai-eval-context {
+	display: grid;
+	grid-template-columns: 1.25fr 0.8fr 0.9fr 0.9fr 1.2fr;
+	gap: 10px;
+	padding: 10px;
+	background: #fff;
+	border: 1px solid #ebe8f4;
+	border-radius: 10px;
+}
+
+.qai-eval-context label,
+.qai-context-paper {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 4px;
+	min-width: 0;
+	margin: 0;
+	color: #5e5b70;
+	font-size: 10px;
+	font-weight: 650;
+}
+
+.qai-eval-context select {
+	width: 100%;
+	height: 31px;
+	padding: 4px 8px;
+	color: #27233b;
+	background: #fff;
+	border: 1px solid #e1deeb;
+	border-radius: 6px;
+	font-size: 11px;
+}
+
+.qai-context-paper a {
+	overflow: hidden;
+	color: #612bc8;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.qai-context-paper .qai-status {
+	align-self: flex-start;
+}
+
+.qai-eval-steps {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding: 9px 13px;
+	background: #fff;
+	border: 1px solid var(--qai-line);
+	border-radius: 11px;
+}
+
+.qai-eval-step {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+	color: #67647a;
+	font-size: 10px;
+	white-space: nowrap;
+}
+
+.qai-eval-step > span {
+	display: grid;
+	flex: 0 0 22px;
+	width: 22px;
+	height: 22px;
+	place-items: center;
+	color: #7e7990;
+	border: 1px solid #dcd7e8;
+	border-radius: 50%;
+	font-size: 10px;
+	font-weight: 700;
+}
+
+.qai-eval-step.done > span {
+	color: #fff;
+	background: #30bf78;
+	border-color: #30bf78;
+}
+
+.qai-eval-step.active {
+	color: #5a20bd;
+}
+
+.qai-eval-step.active > span {
+	color: #fff;
+	background: #7b37da;
+	border-color: #7b37da;
+	box-shadow: 0 0 0 3px #eee2ff;
+}
+
+.qai-eval-steps > i {
+	flex: 1 1 20px;
+	min-width: 10px;
+	height: 1px;
+	background: #ded8eb;
+}
+
+.qai-eval-upload-roster {
+	display: grid;
+	grid-template-columns: minmax(280px, 0.75fr) minmax(0, 1.5fr);
+	align-items: stretch;
+	gap: 12px;
+}
+
+.qai-upload-panel,
+.qai-roster-panel {
+	min-width: 0;
+}
+
+.qai-upload-panel .qai-panel-heading h2,
+.qai-roster-panel .qai-panel-heading h2 {
+	font-size: 13px;
+}
+
+.qai-drop-zone {
+	display: flex;
+	min-height: 132px;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	padding: 12px;
+	color: #55418b;
+	background: #fcfaff;
+	border: 1px dashed #a779ef;
+	border-radius: 10px;
+	text-align: center;
+}
+
+.qai-drop-zone .file-uploader {
+	width: 100%;
+}
+
+.qai-drop-zone .file-uploader .btn {
+	margin: 8px 4px 0;
+	padding: 6px 11px;
+	border-radius: 7px;
+	font-size: 10px;
+}
+
+.qai-upload-cloud {
+	display: grid;
+	width: 34px;
+	height: 34px;
+	place-items: center;
+	color: #7636d4;
+	background: #f0e5ff;
+	border-radius: 50%;
+	font-size: 21px;
+}
+
+.qai-drop-zone strong {
+	color: #392364;
+	font-size: 12px;
+}
+
+.qai-drop-zone span:not(.qai-upload-cloud) {
+	font-size: 10px;
+}
+
+.qai-drop-zone small {
+	margin-top: 3px;
+	color: #77718d;
+	font-size: 9px;
+}
+
+.qai-upload-buttons {
+	display: flex;
+	justify-content: center;
+	gap: 7px;
+	margin-top: 9px;
+}
+
+.qai-upload-buttons .btn,
+.qai-roster-actions .btn {
+	padding: 6px 10px;
+	border-radius: 7px;
+	font-size: 10px;
+	font-weight: 650;
+}
+
+.qai-upload-hint,
+.qai-bulk-progress {
+	margin-top: 8px;
+	color: #706b80;
+	font-size: 9px;
+	white-space: pre-wrap;
+}
+
+.qai-roster-panel .qai-panel-heading {
+	align-items: center;
+}
+
+.qai-roster-counts {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+	color: #625e73;
+	font-size: 9px;
+}
+
+.qai-roster-counts b {
+	color: #4a20a1;
+}
+
+.qai-roster-actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 7px;
+	color: #666176;
+	font-size: 10px;
+}
+
+.qai-roster-panel .qai-table-wrap {
+	max-height: 248px;
+	overflow: auto;
+}
+
+.qai-roster-panel .qai-table th,
+.qai-roster-panel .qai-table td {
+	padding: 6px 7px;
+	font-size: 10px;
+}
+
+.qai-student-open {
+	padding: 0;
+	color: #29233d;
+	background: none;
+	border: 0;
+	font-size: 10px;
+	font-weight: 650;
+	text-align: left;
+}
+
+.qai-status-queued,
+.qai-status-processing,
+.qai-status-not-started {
+	color: #715508;
+	background: #fff5d8;
+}
+
+.qai-status-approved,
+.qai-status-pending-review {
+	color: #166c40;
+	background: #dff8e9;
+}
+
+.qai-status-failed {
+	color: #9c2c37;
+	background: #ffeaec;
+}
+
+.qai-question-review {
+	padding: 0;
+	overflow: hidden;
+}
+
+.qai-review-topline {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 15px;
+	background: #fbf9ff;
+	border-bottom: 1px solid var(--qai-line);
+}
+
+.qai-review-topline h2 {
+	display: inline;
+	margin: 0 9px 0 0;
+	color: #2b1d50;
+	font-size: 14px;
+}
+
+.qai-review-topline > div:first-child > span,
+.qai-review-totals {
+	color: #6a667a;
+	font-size: 9px;
+}
+
+.qai-review-totals {
+	display: flex;
+	gap: 10px;
+}
+
+.qai-review-totals b {
+	color: #33215e;
+}
+
+.qai-question-workarea {
+	display: grid;
+	grid-template-columns: 112px minmax(0, 1fr);
+	min-height: 380px;
+}
+
+.qai-question-nav {
+	padding: 11px 8px;
+	background: #fcfbff;
+	border-right: 1px solid var(--qai-line);
+}
+
+.qai-question-nav h3 {
+	margin: 0 0 8px;
+	color: #34235c;
+	font-size: 11px;
+}
+
+.qai-question-nav button {
+	display: flex;
+	width: 100%;
+	align-items: center;
+	justify-content: space-between;
+	gap: 3px;
+	margin: 4px 0;
+	padding: 7px 6px;
+	color: #524d64;
+	background: #fff;
+	border: 1px solid #ece8f4;
+	border-radius: 7px;
+	font-size: 9px;
+}
+
+.qai-question-nav button.active {
+	color: #5d21bd;
+	background: #f0e6ff;
+	border-color: #bb8df3;
+}
+
+.qai-question-detail {
+	min-width: 0;
+	padding: 12px;
+}
+
+.qai-question-heading {
+	margin-bottom: 9px;
+}
+
+.qai-question-heading > div {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: #642ac4;
+	font-size: 12px;
+}
+
+.qai-question-heading > div b {
+	padding: 3px 7px;
+	color: #645881;
+	background: #f0e8fb;
+	border-radius: 5px;
+	font-size: 9px;
+}
+
+.qai-question-heading p {
+	margin: 7px 0 0;
+	padding: 8px 10px;
+	color: #312843;
+	background: #f3edff;
+	border-radius: 7px;
+	font-size: 11px;
+}
+
+.qai-evidence-grid,
+.qai-stage-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.qai-evidence-grid article,
+.qai-stage-grid article {
+	min-width: 0;
+	padding: 9px;
+	background: #faf9fc;
+	border: 1px solid #ece8f3;
+	border-radius: 8px;
+}
+
+.qai-evidence-grid article h4,
+.qai-stage-grid article h4,
+.qai-teacher-review h4 {
+	margin: 0 0 6px;
+	color: #493271;
+	font-size: 9px;
+	font-weight: 700;
+}
+
+.qai-evidence-grid article p,
+.qai-stage-grid article p {
+	margin: 6px 0 0;
+	color: #565166;
+	font-size: 9px;
+	white-space: pre-wrap;
+}
+
+.qai-evidence-grid article small {
+	display: block;
+	margin-top: 7px;
+	color: #77718a;
+	font-size: 8px;
+}
+
+.qai-evidence-grid .qai-reference {
+	background: #f2fff7;
+	border-color: #d6f1df;
+}
+
+.qai-stage-grid {
+	margin-top: 8px;
+}
+
+.qai-stage-grid article strong {
+	color: #286744;
+	font-size: 13px;
+}
+
+.qai-teacher-review {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 9px;
+	margin-top: 8px;
+}
+
+.qai-rubric,
+.qai-teacher-fields {
+	padding: 9px;
+	background: #fcfbff;
+	border: 1px solid #ece8f3;
+	border-radius: 8px;
+}
+
+.qai-rubric > div {
+	color: #5d576f;
+	font-size: 9px;
+}
+
+.qai-review-flag {
+	display: inline-block;
+	margin: 6px 4px 0 0;
+	padding: 3px 6px;
+	color: #8b5a10;
+	background: #fff1d2;
+	border-radius: 999px;
+	font-size: 8px;
+}
+
+.qai-teacher-fields label {
+	display: grid;
+	grid-template-columns: 78px 1fr;
+	align-items: start;
+	gap: 6px;
+	margin: 5px 0;
+	color: #625d72;
+	font-size: 9px;
+}
+
+.qai-teacher-fields input,
+.qai-teacher-fields textarea {
+	width: 100%;
+	padding: 5px 7px;
+	color: #302940;
+	background: #fff;
+	border: 1px solid #ded9e9;
+	border-radius: 6px;
+	font-size: 10px;
+}
+
+.qai-review-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 7px;
+	margin-top: 9px;
+	padding-top: 8px;
+	border-top: 1px solid #eeebf3;
+}
+
+.qai-review-footer strong {
+	color: #5e5870;
+	font-size: 9px;
+}
+
+.qai-review-footer .btn {
+	padding: 6px 9px;
+	border-radius: 6px;
+	font-size: 9px;
+}
+
 @media (max-width: 1050px) {
 	.qai-dashboard {
 		padding-right: 14px;
@@ -734,6 +1283,14 @@
 
 	.qai-filter {
 		flex-basis: 145px;
+	}
+
+	.qai-eval-context {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+
+	.qai-eval-upload-roster {
+		grid-template-columns: 1fr;
 	}
 }
 
@@ -801,6 +1358,60 @@
 
 	.qai-evaluation-controls {
 		grid-template-columns: 1fr 1fr;
+	}
+
+	.qai-eval-context {
+		grid-template-columns: 1fr 1fr;
+	}
+
+	.qai-eval-steps {
+		overflow-x: auto;
+	}
+
+	.qai-eval-step {
+		flex: 0 0 auto;
+	}
+
+	.qai-eval-steps > i {
+		flex: 0 0 18px;
+	}
+
+	.qai-review-topline,
+	.qai-review-totals {
+		align-items: flex-start;
+		flex-direction: column;
+	}
+
+	.qai-question-workarea {
+		grid-template-columns: 1fr;
+	}
+
+	.qai-question-nav {
+		display: flex;
+		overflow-x: auto;
+		gap: 5px;
+		border-right: 0;
+		border-bottom: 1px solid var(--qai-line);
+	}
+
+	.qai-question-nav h3 {
+		flex: 0 0 auto;
+		align-self: center;
+		margin: 0 5px 0 0;
+	}
+
+	.qai-question-nav button {
+		flex: 0 0 75px;
+	}
+
+	.qai-evidence-grid,
+	.qai-stage-grid,
+	.qai-teacher-review {
+		grid-template-columns: 1fr;
+	}
+
+	.qai-review-footer {
+		flex-wrap: wrap;
 	}
 
 	.qai-panel {
