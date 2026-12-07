@@ -4,11 +4,12 @@ import base64
 import json
 import math
 import re
+import time
 
 import frappe
 import requests
 
-from .settings import get_embedding_dimensions, get_embedding_model, get_request_timeout
+from .settings import get_embedding_dimensions, get_embedding_model, get_max_retries, get_request_timeout
 
 PROVIDER_URLS = {
 	"OpenAI": "https://api.openai.com/v1",
@@ -22,6 +23,18 @@ GOOGLE_RETIRED_MODELS = {
 
 class ProviderError(Exception):
 	"""Raised when the configured AI provider cannot perform a requested operation."""
+
+
+def _sleep(seconds):
+	if seconds > 0 and not frappe.flags.in_test:
+		time.sleep(seconds)
+
+
+def _retry_after(response):
+	try:
+		return min(30.0, max(0.0, float(response.headers.get("Retry-After", "0"))))
+	except (AttributeError, TypeError, ValueError):
+		return 0.0
 
 
 def _provider():
@@ -51,18 +64,40 @@ def _post(url, api_key, payload, provider):
 		headers["x-goog-api-key"] = api_key
 	else:
 		headers["Authorization"] = f"Bearer {api_key}"
-	try:
-		response = requests.post(url, headers=headers, json=payload, timeout=get_request_timeout())
-	except requests.RequestException as exc:
-		message = str(exc).replace(api_key, "[REDACTED]")
-		raise ProviderError(f"Could not connect to {provider}: {message}") from exc
-	if not response.ok:
+	attempts = get_max_retries() + 1
+	for attempt in range(attempts):
+		try:
+			response = requests.post(url, headers=headers, json=payload, timeout=get_request_timeout())
+		except requests.RequestException as exc:
+			message = str(exc).replace(api_key, "[REDACTED]")
+			if attempt + 1 < attempts:
+				frappe.logger("quantumberg_ai_education").warning(
+					{"event": "ai_provider_transport_retry", "provider": provider, "attempt": attempt + 1}
+				)
+				_sleep(min(30.0, 2**attempt))
+				continue
+			raise ProviderError(f"Could not connect to {provider}: {message}") from exc
+
+		if response.ok:
+			try:
+				return response.json()
+			except ValueError as exc:
+				raise ProviderError(f"{provider} returned invalid JSON.") from exc
+
 		detail = (response.text or "No response body")[:1000].replace(api_key, "[REDACTED]")
-		raise ProviderError(f"{provider} request failed (HTTP {response.status_code}): {detail}")
-	try:
-		return response.json()
-	except ValueError as exc:
-		raise ProviderError(f"{provider} returned invalid JSON.") from exc
+		status = response.status_code
+		if (status == 429 or 500 <= status < 600) and attempt + 1 < attempts:
+			frappe.logger("quantumberg_ai_education").warning(
+				{
+					"event": "ai_provider_http_retry",
+					"provider": provider,
+					"status": status,
+					"attempt": attempt + 1,
+				}
+			)
+			_sleep(_retry_after(response) or min(30.0, 2**attempt))
+			continue
+		raise ProviderError(f"{provider} request failed (HTTP {status}): {detail}")
 
 
 def _model(doc):

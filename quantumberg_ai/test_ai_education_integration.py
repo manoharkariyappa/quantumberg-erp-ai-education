@@ -10,7 +10,7 @@ from quantumberg_ai.services.ai_education.evaluation import (
 	enqueue_answer_processing,
 	sanitize_student_text,
 )
-from quantumberg_ai.services.ai_education.llm import ProviderError, _model
+from quantumberg_ai.services.ai_education.llm import ProviderError, _model, _post
 
 
 class TestAIEducationIntegration(FrappeTestCase):
@@ -21,6 +21,20 @@ class TestAIEducationIntegration(FrappeTestCase):
 		)
 
 		self.assertEqual(_model(config), "gemini-3.5-flash-lite")
+
+	@patch("quantumberg_ai.services.ai_education.llm.get_request_timeout", return_value=30)
+	@patch("quantumberg_ai.services.ai_education.llm.get_max_retries", return_value=1)
+	@patch("quantumberg_ai.services.ai_education.llm.requests.post")
+	def test_provider_retries_temporary_service_unavailable(self, post, _retries, _timeout):
+		unavailable = Mock(ok=False, status_code=503, text="Temporarily unavailable", headers={})
+		success = Mock(ok=True)
+		success.json.return_value = {"ok": True}
+		post.side_effect = [unavailable, success]
+
+		result = _post("https://example.test/generate", "secret", {}, "Google AI Studio")
+
+		self.assertEqual(result, {"ok": True})
+		self.assertEqual(post.call_count, 2)
 
 	def test_sanitize_student_text_removes_identity(self):
 		sheet = frappe._dict(
