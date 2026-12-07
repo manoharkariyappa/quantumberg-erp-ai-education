@@ -10,10 +10,18 @@ from quantumberg_ai.services.ai_education.evaluation import (
 	enqueue_answer_processing,
 	sanitize_student_text,
 )
-from quantumberg_ai.services.ai_education.llm import ProviderError
+from quantumberg_ai.services.ai_education.llm import ProviderError, _model
 
 
 class TestAIEducationIntegration(FrappeTestCase):
+	def test_retired_google_generation_model_uses_supported_replacement(self):
+		config = frappe._dict(
+			provider_name="Google AI Studio",
+			model_name="gemini-2.5-flash",
+		)
+
+		self.assertEqual(_model(config), "gemini-3.5-flash-lite")
+
 	def test_sanitize_student_text_removes_identity(self):
 		sheet = frappe._dict(
 			student_name="Jane Doe",

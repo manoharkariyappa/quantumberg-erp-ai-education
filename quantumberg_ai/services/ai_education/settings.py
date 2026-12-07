@@ -8,7 +8,7 @@ import frappe
 from frappe.utils import cint
 
 EMBEDDING_MODEL = "gemini-embedding-001"
-GENERATION_MODEL = "gemini-2.5-flash"
+GENERATION_MODEL = "gemini-3.5-flash-lite"
 GOOGLE_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 PROVIDER_NAME = "Google AI Studio"
 

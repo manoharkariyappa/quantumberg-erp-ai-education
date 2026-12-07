@@ -15,6 +15,9 @@ PROVIDER_URLS = {
 	"OpenRouter": "https://openrouter.ai/api/v1",
 }
 GOOGLE_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+GOOGLE_RETIRED_MODELS = {
+	"gemini-2.5-flash": "gemini-3.5-flash-lite",
+}
 
 
 class ProviderError(Exception):
@@ -66,6 +69,8 @@ def _model(doc):
 	model = str(doc.model_name or "").strip()
 	if not model:
 		raise ProviderError(f"Set the model name in AI Provider Settings for {doc.provider_name}.")
+	if doc.provider_name == "Google AI Studio":
+		model = GOOGLE_RETIRED_MODELS.get(model, model)
 	return model
 
 
