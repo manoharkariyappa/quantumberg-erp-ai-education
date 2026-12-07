@@ -268,7 +268,11 @@ class TestAIEducationIntegration(FrappeTestCase):
 
 		self.assertEqual(response, {"status": "uploaded", "assessment_result": "RES-1"})
 		self.assertEqual(set_value.call_args.args[0:2], ("Assessment Result", "RES-1"))
-		self.assertEqual(set_value.call_args.args[2]["custom_answer_sheet"], "/files/answers.png")
+		values = set_value.call_args.args[2]
+		self.assertEqual(values["custom_answer_sheet"], "/files/answers.png")
+		self.assertEqual(values["custom_ai_marks"], 0)
+		self.assertEqual(values["custom_ai_total_marks"], 0)
+		self.assertEqual(values["custom_ai_percentage"], 0)
 
 	@patch("quantumberg_ai.services.ai_education.api.frappe.db.set_value")
 	@patch("quantumberg_ai.services.ai_education.api.validate_upload")
@@ -331,4 +335,8 @@ class TestAIEducationIntegration(FrappeTestCase):
 			doc.details,
 			[{"assessment_criteria": "CRITERION-1", "maximum_score": 10, "score": 0}],
 		)
-		self.assertEqual(set_value.call_args.args[2]["custom_answer_sheet"], "/files/answers.png")
+		values = set_value.call_args.args[2]
+		self.assertEqual(values["custom_answer_sheet"], "/files/answers.png")
+		self.assertEqual(values["custom_ai_marks"], 0)
+		self.assertEqual(values["custom_ai_total_marks"], 0)
+		self.assertEqual(values["custom_ai_percentage"], 0)

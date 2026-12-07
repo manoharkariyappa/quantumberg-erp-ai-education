@@ -91,9 +91,15 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 				${courses.map(item => `<option value="${esc(item.name)}" ${(state.filters.course || selectedPlan?.course) === item.name ? "selected" : ""}>${esc(item.course_name || item.name)}</option>`).join("")}</select></label>
 			<div class="qae-paper"><span>${__("Question Paper")}</span>${paper?.custom_question_paper
 				? `<a href="${esc(paper.custom_question_paper)}" target="_blank" rel="noopener">${esc(paper.custom_question_paper.split("/").pop())}</a><span class="qae-attached">✓ ${esc(paper.custom_question_paper_status || __("Attached"))}</span>`
-				: `<span class="qae-muted">${__("No paper attached")}</span>`}</div>
+				: `<span class="qae-muted">${__("No paper attached")}</span>`}
+				<button class="btn btn-default qae-upload-paper" ${selectedPlan ? "" : "disabled"}>${paper?.custom_question_paper ? __("Replace Paper") : __("Upload Question Paper")}</button>
+				${paper?.custom_question_paper && paper.custom_question_paper_status !== "Extracted"
+					? `<button class="btn btn-default qae-extract-paper">${__("Extract Questions")}</button>` : ""}
+			</div>
 		`);
 		bindContext();
+		root.find(".qae-upload-paper").on("click", openQuestionPaperUploader);
+		root.find(".qae-extract-paper").on("click", extractQuestionPaper);
 	}
 
 	function renderRoster() {
@@ -146,6 +152,7 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 		const question = questions[state.questionIndex];
 		const selectedPlan = plan();
 		const isApproved = row?.status === "Approved";
+		const hasEvaluation = ["Pending Review", "Approved", "Completed"].includes(row?.status);
 		if (!row) {
 			root.find(".qae-review-panel").html(`<div class="qae-empty-state"><span>✧</span><h2>${__("Select an assessment and student")}</h2><p>${__("Choose a student from the roster to review answer sheets and evaluation results.")}</p></div>`);
 			return;
@@ -153,7 +160,7 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 		if (!review || !question) {
 			root.find(".qae-review-panel").html(`<div class="qae-student-summary">
 				<div class="qae-student-id">♙</div><div><h2>${esc(row.student_name || row.student)}</h2><span>${__("Roll No.")} ${esc(row.group_roll_number || row.student)} · ${esc(selectedLabel(selectedPlan?.student_group, "student_groups"))} · ${esc(selectedLabel(selectedPlan?.course, "courses"))}</span></div>
-				<div class="qae-summary-total"><b>${esc(row.marks ?? "—")} / ${esc(row.total_marks ?? selectedPlan?.maximum_assessment_score ?? "—")}</b><span>${esc(row.status || __("Pending"))}</span></div>
+				<div class="qae-summary-total"><b>${hasEvaluation ? `${esc(row.marks)} / ${esc(row.total_marks)}` : "—"}</b><span>${esc(row.status || __("Pending"))}</span></div>
 				<div class="qae-summary-actions"><button class="btn btn-primary qae-evaluate-one" ${row.has_answer_sheet ? "" : "disabled"}>${__("Evaluate Student")}</button>
 					${row.answer_sheet ? `<a class="btn btn-default" href="${esc(row.answer_sheet)}" target="_blank" rel="noopener">${__("View Answer Sheet")}</a>` : `<span class="qae-muted">${__("Upload an answer sheet to begin.")}</span>`}</div>
 			</div><div class="qae-empty-state qae-status-empty"><span>✧</span><h2>${esc(row.status || __("Not Started"))}</h2>
@@ -422,6 +429,43 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 					refreshRoster();
 				});
 			},
+		});
+	}
+
+	function openQuestionPaperUploader() {
+		const selectedPlan = plan();
+		if (!selectedPlan) {
+			frappe.msgprint(__("Select an Assessment Plan first."));
+			return;
+		}
+		if (!frappe.ui.FileUploader) {
+			frappe.msgprint(__("The file uploader is unavailable. Refresh the page and try again."));
+			return;
+		}
+		new frappe.ui.FileUploader({
+			dialog_title: __("Upload Question Paper"),
+			allow_multiple: false,
+			restrictions: {allowed_file_types: [".pdf", ".png", ".jpg", ".jpeg"]},
+			on_success(file) {
+				call("upload_question_paper", {
+					assessment_plan: selectedPlan.name,
+					file_url: file.file_url,
+				}, () => {
+					call("extract_native_question_paper", {assessment_plan: selectedPlan.name}, () => {
+						notify(__("Question paper uploaded; extraction queued."));
+						refreshData();
+					});
+				});
+			},
+		});
+	}
+
+	function extractQuestionPaper() {
+		const selectedPlan = plan();
+		if (!selectedPlan) return;
+		call("extract_native_question_paper", {assessment_plan: selectedPlan.name}, () => {
+			notify(__("Question extraction queued."));
+			refreshData();
 		});
 	}
 

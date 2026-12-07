@@ -139,8 +139,18 @@
 
 .qae-paper a {
 	overflow: hidden;
+	min-width: 0;
 	color: var(--qae-purple);
 	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.qae-paper .btn {
+	padding: 4px 7px;
+	color: #59269d;
+	border-color: #d7c6eb;
+	border-radius: 6px;
+	font-size: 9px;
 	white-space: nowrap;
 }
 

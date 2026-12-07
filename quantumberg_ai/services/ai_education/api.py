@@ -271,7 +271,10 @@ def upload_question_paper(assessment_plan, file_url, title=None, duration_minute
 	plan = check_doc(frappe.get_doc("Assessment Plan", assessment_plan), "write")
 	if not file_url:
 		frappe.throw("Select a PDF or image question paper.")
-	get_file_document(file_url)
+	file_doc = get_file_document(file_url)
+	extension, _mime_type = validate_upload(file_doc.file_name, file_doc.get_content())
+	if extension not in (".pdf", ".png", ".jpg", ".jpeg"):
+		frappe.throw("Question papers must be PDF, PNG or JPEG files.")
 	plan.custom_question_paper = file_url
 	plan.custom_question_paper_status = "Not Processed"
 	plan.custom_question_count = 0
@@ -314,9 +317,9 @@ def upload_answer_sheet(
 		"custom_answer_sheet": file_url,
 		"custom_ai_evaluation_status": "Not Started",
 		"custom_ai_review_question_count": 0,
-		"custom_ai_marks": None,
-		"custom_ai_total_marks": None,
-		"custom_ai_percentage": None,
+		"custom_ai_marks": 0,
+		"custom_ai_total_marks": 0,
+		"custom_ai_percentage": 0,
 		"custom_ai_feedback": None,
 		"custom_ai_evaluation_details": None,
 		"custom_ai_error": None,
@@ -475,9 +478,9 @@ def bulk_upload_answer_sheets(assessment_plan, file_url):
 				"custom_answer_sheet": attached_file.file_url,
 				"custom_ai_evaluation_status": "Not Started",
 				"custom_ai_review_question_count": 0,
-				"custom_ai_marks": None,
-				"custom_ai_total_marks": None,
-				"custom_ai_percentage": None,
+				"custom_ai_marks": 0,
+				"custom_ai_total_marks": 0,
+				"custom_ai_percentage": 0,
 				"custom_ai_feedback": None,
 				"custom_ai_evaluation_details": None,
 				"custom_ai_error": None,
