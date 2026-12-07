@@ -67,6 +67,30 @@ ANSWER_EXTRACTION_SCHEMA = {
 	"required": ["answers"],
 }
 
+DIRECT_EVALUATION_INPUT_SCHEMA = {
+	"type": "OBJECT",
+	"properties": {
+		"questions": {
+			"type": "ARRAY",
+			"items": {
+				"type": "OBJECT",
+				"properties": {
+					"question_number": {"type": "STRING"},
+					"question_type": {
+						"type": "STRING",
+						"enum": ["MCQ", "Multiple choice", "Fill in the blanks", "Short answer", "Long answer", "Numerical"],
+					},
+					"question_text": {"type": "STRING"},
+					"maximum_marks": {"type": "NUMBER"},
+					"student_answer": {"type": "STRING"},
+				},
+				"required": ["question_number", "question_text", "student_answer"],
+			},
+		}
+	},
+	"required": ["questions"],
+}
+
 QUESTION_EVALUATION_SCHEMA = {
 	"type": "OBJECT",
 	"properties": {
@@ -539,18 +563,6 @@ def generate_ai_evaluation(assessment_plan, mode, student=None, retry_queued=Fal
 
 	require_teacher()
 	plan = check_doc(frappe.get_doc("Assessment Plan", assessment_plan), "read")
-	if plan.custom_question_paper_status != "Extracted":
-		frappe.throw("Extract the Assessment Plan question paper before generating evaluations.")
-	questions, warnings = _read_plan_questions(plan)
-	if any(
-		not math.isfinite(flt(question.get("maximum_marks")))
-		or flt(question.get("maximum_marks")) <= 0
-		for question in questions
-	):
-		frappe.throw(
-			"Every extracted question needs a positive maximum mark. Update the Assessment Plan's "
-			"extracted question data and retry before generating evaluations."
-		)
 	results = _assessment_results(plan, mode, student)
 	if not results:
 		frappe.throw("No native Assessment Result records match this assessment and selection.")
@@ -617,8 +629,6 @@ def generate_ai_evaluation(assessment_plan, mode, student=None, retry_queued=Fal
 		"status": "queued" if queued else "no_jobs_queued",
 		"mode": mode,
 		"assessment_plan": plan.name,
-		"questions": len(questions),
-		"paper_warnings": warnings,
 		"queued": queued,
 		"skipped": skipped,
 		"missing_answer_sheets": [row for row in skipped if row["reason"] == "missing_answer_sheet"],
@@ -822,6 +832,76 @@ def _validated_confidence(response, number, stage):
 	return max(0.0, min(1.0, confidence))
 
 
+def _extract_evaluation_input(result, plan):
+	answer_text = _extract_file_text(
+		result.custom_answer_sheet,
+		anonymize=True,
+		student=frappe._dict(
+			student_name=frappe.db.get_value("Student", result.student, "student_name"),
+			student_roll_number=result.student,
+		),
+		allowed_extensions={".pdf", ".png", ".jpg", ".jpeg", ".webp"},
+	)["text"]
+	if not answer_text:
+		raise ProviderError("No readable answers were found in the uploaded answer sheet.")
+
+	paper_text = ""
+	if plan.custom_question_paper:
+		try:
+			paper_text = _extract_file_text(
+				plan.custom_question_paper,
+				allowed_extensions={".pdf", ".png", ".jpg", ".jpeg", ".webp"},
+			)["text"]
+		except Exception as exc:
+			frappe.logger("quantumberg_ai_education").warning(
+				{"event": "live_question_paper_read_failed", "plan": plan.name, "error": str(exc)[:500]}
+			)
+
+	response = generate_json(
+		"Read the question paper and the student's answer sheet. Match every visible answer "
+		"to the corresponding numbered question. Extract the exact question text and use printed "
+		"maximum marks only when clearly visible. If marks are not visible, set maximum_marks to "
+		"null and do not invent marks. If no question paper text is available, extract numbered "
+		"questions visible in the answer sheet. Do not grade in this step.\n\n"
+		f"Question paper:\n{paper_text or '[Not available]'}\n\n"
+		f"Student answer sheet:\n{answer_text}",
+		"You are an examiner extracting question and student-answer structure directly from "
+		"uploaded documents. Never infer a student's identity or invent missing questions.",
+		DIRECT_EVALUATION_INPUT_SCHEMA,
+	)
+	rows = response.get("questions") if isinstance(response, dict) else response
+	if not isinstance(rows, list) or not rows:
+		raise ProviderError("The AI could not identify any numbered questions in the submitted documents.")
+
+	questions = []
+	seen = set()
+	for row in rows:
+		if not isinstance(row, dict):
+			continue
+		number = str(row.get("question_number") or "").strip()
+		text = normalize_text(row.get("question_text") or "")
+		answer = normalize_text(row.get("student_answer") or "")
+		if not number or not text or number in seen:
+			continue
+		seen.add(number)
+		try:
+			maximum = None if row.get("maximum_marks") in (None, "") else float(row.get("maximum_marks"))
+		except (TypeError, ValueError):
+			maximum = None
+		if maximum is not None and (not math.isfinite(maximum) or maximum < 0):
+			maximum = None
+		questions.append({
+			"question_number": number,
+			"question_type": _normalize_question_type(row.get("question_type") or "Short answer"),
+			"question_text": text,
+			"maximum_marks": maximum if maximum is not None else 0,
+			"student_answer": answer,
+		})
+	if not questions:
+		raise ProviderError("The AI returned no valid question and answer pairs.")
+	return questions
+
+
 def process_assessment_result(result_name, processing_job_id=None):
 	result = frappe.get_doc("Assessment Result", result_name)
 	if processing_job_id and result.custom_ai_job_id != processing_job_id:
@@ -832,7 +912,6 @@ def process_assessment_result(result_name, processing_job_id=None):
 		frappe.throw("Attach this student's answer sheet to the native Assessment Result.")
 	plan = frappe.get_doc("Assessment Plan", result.assessment_plan)
 	course = frappe.get_doc("Course", plan.course)
-	questions, paper_warnings = _read_plan_questions(plan)
 	_set_status(
 		"Assessment Result",
 		result_name,
@@ -842,9 +921,17 @@ def process_assessment_result(result_name, processing_job_id=None):
 	)
 	frappe.db.commit()
 	try:
-		answers = _extract_student_answers(result, plan, questions)
+		questions = _extract_evaluation_input(result, plan)
+		answers = {
+			str(question["question_number"]): {
+				"student_answer": question["student_answer"],
+				"ocr_confidence": 0.9,
+				"unclear_handwriting": False,
+			}
+			for question in questions
+		}
 		evaluated = [
-			_evaluate_question(course.name, question, answers.get(str(question["question_number"])), paper_warnings)
+			_evaluate_question(course.name, question, answers.get(str(question["question_number"])), [])
 			for question in questions
 		]
 		maximum = round(sum(flt(item.get("maximum_marks")) for item in evaluated), 2)
@@ -856,7 +943,7 @@ def process_assessment_result(result_name, processing_job_id=None):
 			"student": result.student,
 			"evaluation_mode": result.custom_ai_review_mode or "Individual Student",
 			"questions": evaluated,
-			"paper_warnings": paper_warnings,
+			"paper_warnings": [],
 			"evaluated_on": now(),
 		}
 		feedback = "\n".join(

@@ -93,8 +93,6 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 				? `<a href="${esc(paper.custom_question_paper)}" target="_blank" rel="noopener">${esc(paper.custom_question_paper.split("/").pop())}</a><span class="qae-attached">✓ ${esc(paper.custom_question_paper_status || __("Attached"))}</span>`
 				: `<span class="qae-muted">${__("No paper attached")}</span>`}
 				<button class="btn btn-default qae-upload-paper" ${selectedPlan ? "" : "disabled"}>${paper?.custom_question_paper ? __("Replace Paper") : __("Upload Question Paper")}</button>
-				${paper?.custom_question_paper && paper.custom_question_paper_status !== "Extracted"
-					? `<button class="btn btn-default qae-extract-paper">${__("Extract Questions")}</button>` : ""}
 			</div>
 		`);
 		bindContext();
