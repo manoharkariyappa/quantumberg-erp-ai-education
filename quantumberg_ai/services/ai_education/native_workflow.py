@@ -539,11 +539,6 @@ def generate_ai_evaluation(assessment_plan, mode, student=None, retry_queued=Fal
 
 	require_teacher()
 	plan = check_doc(frappe.get_doc("Assessment Plan", assessment_plan), "read")
-	course = check_doc(frappe.get_doc("Course", plan.course), "read")
-	if course.custom_syllabus_status != "Completed":
-		frappe.throw("Process the Course syllabus successfully before generating evaluations.")
-	if course.custom_syllabus_embedding_model != embedding_model_key():
-		frappe.throw("Reprocess the Course syllabus after changing the embedding model or dimensions.")
 	if plan.custom_question_paper_status != "Extracted":
 		frappe.throw("Extract the Assessment Plan question paper before generating evaluations.")
 	questions, warnings = _read_plan_questions(plan)
@@ -700,68 +695,31 @@ def _evaluate_question(course, question, answer, paper_warnings):
 	if paper_warnings:
 		flags.append("question_paper_requires_review")
 
-	sources = retrieve_course_chunks(
-		course,
-		f"{question['question_text']}\n{student_answer}",
-		limit=6,
-	)
-	supported_sources = [
-		source for source in sources if source["similarity"] >= get_similarity_threshold()
-	]
-	if not supported_sources:
-		flags.append("insufficient_syllabus_support")
-		return {
-			"question_number": number,
-			"question_type": question["question_type"],
-			"question_text": question["question_text"],
-			"maximum_marks": maximum,
-			"student_answer": student_answer,
-			"reference_answer": "",
-			"syllabus_sources": [],
-			"evaluation": "Requires Teacher Review",
-			"awarded_marks": 0.0,
-			"primary_marks": 0.0,
-			"verification_marks": None,
-			"verification_confidence": None,
-			"verification_explanation": "Verification skipped because syllabus evidence was insufficient.",
-			"reevaluation_explanation": "No recommendation generated without syllabus evidence.",
-			"confidence": 0.0,
-			"explanation": "No sufficiently relevant syllabus passage was found; AI did not invent a reference answer.",
-			"feedback": "Please review this answer and the relevant syllabus manually.",
-			"teacher_review_required": True,
-			"flags": sorted(set(flags)),
-		}
-
-	context = "\n\n".join(
-		f"[Chapter: {source.get('chapter') or 'n/a'}; Topic: {source.get('topic') or 'n/a'}; "
-		f"Page: {source.get('page_number')}; Relevance: {source['similarity']}]\n{source['content']}"
-		for source in supported_sources
-	)
 	response = generate_json(
-		"Use only the supplied syllabus passages to formulate a concise reference answer and "
-		"evaluate the student semantically. Accept equivalent wording, numerical correctness, "
-		"and relevant reasoning steps. Award partial marks only when justified. If the syllabus "
-		"does not adequately support an answer, set sufficient_syllabus_support=false and do not "
-		"invent facts. Never exceed maximum marks.\n\n"
+		"Act as an examiner and use your subject knowledge to formulate a concise reference answer "
+		"and evaluate the student semantically. Accept equivalent wording, numerical correctness, "
+		"and relevant reasoning steps. Award partial marks only when justified. If the question or "
+		"answer is ambiguous or cannot be validated reliably, set sufficient_syllabus_support=false "
+		"and do not invent facts. Never exceed maximum marks.\n\n"
 		f"Question {number} ({question['question_type']}): {question['question_text']}\n"
 		f"Maximum marks: {maximum:g}\n"
-		f"Student answer: {student_answer or '[No answer provided]'}\n\n"
-		f"Syllabus passages:\n{context}",
-		"You are a careful examiner. Explain each awarded mark with evidence from the provided syllabus only.",
+		f"Student answer: {student_answer or '[No answer provided]'}",
+		"You are a careful examiner validating answers from AI subject knowledge. "
+		"Do not require or reference uploaded course syllabus documents.",
 		QUESTION_EVALUATION_SCHEMA,
 	)
 	primary_marks = _validated_awarded_marks(response, maximum, number, "primary evaluation")
 	primary_confidence = _validated_confidence(response, number, "primary evaluation")
 	verification = generate_json(
-		"Independently grade the student's response using only the supplied syllabus passages. "
-		"Do not infer, solve beyond the evidence, or see/imitate another evaluator's marks. "
+		"Independently grade the student's response using your subject knowledge. "
+		"Do not infer beyond the question, or see/imitate another evaluator's marks. "
 		"Use semantic correctness and justified partial credit. Return the evidence-supported "
 		"reference answer, marks, confidence, explanation, and feedback. Do not exceed maximum marks.\n\n"
 		f"Question {number} ({question['question_type']}): {question['question_text']}\n"
 		f"Maximum marks: {maximum:g}\n"
-		f"Student answer: {student_answer or '[No answer provided]'}\n\n"
-		f"Syllabus passages:\n{context}",
-		"You are an independent second examiner. Grade from the answer and syllabus, without assumptions.",
+		f"Student answer: {student_answer or '[No answer provided]'}",
+		"You are an independent second examiner. Grade from the question and AI subject knowledge, "
+		"without assumptions or uploaded syllabus documents.",
 		QUESTION_EVALUATION_SCHEMA,
 	)
 	verification_marks = _validated_awarded_marks(verification, maximum, number, "independent verification")
@@ -771,8 +729,8 @@ def _evaluate_question(course, question, answer, paper_warnings):
 	flags.extend(
 		flag
 		for flag, condition in (
-			("insufficient_syllabus_support", not response.get("sufficient_syllabus_support")),
-			("verification_insufficient_syllabus_support", not verification.get("sufficient_syllabus_support")),
+			("insufficient_ai_support", not response.get("sufficient_syllabus_support")),
+			("verification_insufficient_ai_support", not verification.get("sufficient_syllabus_support")),
 			("low_ai_confidence", primary_confidence < 0.6 or verification_confidence < 0.6),
 			("evaluation_disagreement", difference > disagreement_limit),
 		)
@@ -781,16 +739,15 @@ def _evaluate_question(course, question, answer, paper_warnings):
 	recommendation = None
 	if difference > disagreement_limit:
 		recommendation = generate_json(
-			"Resolve this grading disagreement as a senior examiner. Use only the syllabus "
-			"passages and student answer; do not reward unsupported claims. Review both proposed "
+			"Resolve this grading disagreement as a senior examiner. Use subject knowledge and "
+			"the student answer; do not reward unsupported claims. Review both proposed "
 			"scores, choose a defensible final score with partial credit where justified, and "
 			"explain the decision. Never exceed maximum marks.\n\n"
 			f"Question {number}: {question['question_text']}\n"
 			f"Maximum marks: {maximum:g}\n"
 			f"Student answer: {student_answer or '[No answer provided]'}\n"
 			f"Primary score: {primary_marks:g}/{maximum:g}; {response.get('explanation', '')}\n"
-			f"Independent score: {verification_marks:g}/{maximum:g}; {verification.get('explanation', '')}\n\n"
-			f"Syllabus passages:\n{context}",
+			f"Independent score: {verification_marks:g}/{maximum:g}; {verification.get('explanation', '')}",
 			"You are the final examiner. Resolve conflicting evaluations transparently and conservatively.",
 			QUESTION_EVALUATION_SCHEMA,
 		)
@@ -821,15 +778,7 @@ def _evaluate_question(course, question, answer, paper_warnings):
 			if response.get("sufficient_syllabus_support")
 			else ""
 		),
-		"syllabus_sources": [
-			{
-				"chapter": source.get("chapter"),
-				"topic": source.get("topic"),
-				"page_number": source.get("page_number"),
-				"similarity": source.get("similarity"),
-			}
-			for source in supported_sources
-		],
+		"syllabus_sources": [],
 		"evaluation": final_response.get("evaluation") or "Requires Teacher Review",
 		"awarded_marks": round(final_marks, 2),
 		"primary_marks": round(primary_marks, 2),

@@ -194,9 +194,9 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 				<article class="qae-evidence-card"><h3>▧ ${__("Student Answer Sheet (Handwritten)")}</h3>
 					${review.answer_sheet ? `<a href="${esc(review.answer_sheet)}" target="_blank" rel="noopener">${__("Open answer sheet")} ↗</a>` : `<span class="qae-muted">${__("No answer sheet")}</span>`}
 					<div class="qae-answer-preview">${esc(question.student_answer || __("No answer found"))}</div></article>
-				<article class="qae-evidence-card qae-reference-card"><h3>✧ ${__("AI Reference Answer (From Syllabus)")}</h3>
-					<p>${esc(question.reference_answer || __("No supported syllabus answer; teacher review required."))}</p>
-					<small>${esc(syllabusText || __("No syllabus citations available"))}</small></article>
+				<article class="qae-evidence-card qae-reference-card"><h3>✧ ${__("AI Reference Answer")}</h3>
+					<p>${esc(question.reference_answer || __("No supported AI answer; teacher review required."))}</p>
+					<small>${esc(syllabusText || __("Validated by AI subject knowledge"))}</small></article>
 			</div>
 			<div class="qae-stage-grid">
 				<article><h3>▣ ${__("AI Evaluation 1 (Primary)")}</h3><b>${esc(question.primary_marks ?? question.awarded_marks)} / ${esc(question.maximum_marks)}</b><p>${esc(question.explanation || "")}</p></article>

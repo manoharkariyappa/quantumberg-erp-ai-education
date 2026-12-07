@@ -61,24 +61,38 @@ class TestAIEducationIntegration(FrappeTestCase):
 		self.assertEqual(enqueue.call_args.kwargs["queue"], "default")
 		set_value.assert_called_once()
 
-	@patch("quantumberg_ai.services.ai_education.native_workflow.retrieve_course_chunks", return_value=[])
-	def test_answer_without_syllabus_evidence_is_not_ai_graded(self, _retrieve):
-		result = native_workflow._evaluate_question(
-			"COURSE-1",
-			{
-				"question_number": "1",
-				"question_type": "Short answer",
-				"question_text": "Explain the concept.",
-				"maximum_marks": 4,
-			},
-			{"student_answer": "An answer", "ocr_confidence": 0.9},
-			[],
-		)
+	def test_answer_is_ai_graded_without_syllabus(self):
+		def grading_response(marks):
+			return {
+				"sufficient_syllabus_support": True,
+				"reference_answer": "AI reference answer",
+				"evaluation": "Partially Correct",
+				"awarded_marks": marks,
+				"confidence": 0.9,
+				"explanation": "Valid subject knowledge.",
+				"feedback": "Review the answer.",
+			}
 
-		self.assertEqual(result["awarded_marks"], 0)
-		self.assertFalse(result["reference_answer"])
-		self.assertTrue(result["teacher_review_required"])
-		self.assertIn("insufficient_syllabus_support", result["flags"])
+		with patch(
+			"quantumberg_ai.services.ai_education.native_workflow.generate_json",
+			side_effect=[grading_response(3), grading_response(3)],
+		) as generate_json:
+			result = native_workflow._evaluate_question(
+				"COURSE-1",
+				{
+					"question_number": "1",
+					"question_type": "Short answer",
+					"question_text": "Explain the concept.",
+					"maximum_marks": 4,
+				},
+				{"student_answer": "An answer", "ocr_confidence": 0.9},
+				[],
+			)
+
+		self.assertEqual(generate_json.call_count, 2)
+		self.assertEqual(result["awarded_marks"], 3)
+		self.assertEqual(result["reference_answer"], "AI reference answer")
+		self.assertNotIn("insufficient_syllabus_support", result["flags"])
 
 	def test_question_scores_are_verified_and_disagreements_are_re_evaluated(self):
 		def grading_response(marks):
