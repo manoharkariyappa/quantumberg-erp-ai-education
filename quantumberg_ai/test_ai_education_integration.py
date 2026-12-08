@@ -61,6 +61,7 @@ class TestAIEducationIntegration(FrappeTestCase):
 		self.assertEqual(result, {"result": "ok"})
 		self.assertEqual(post.call_args.args[0], "https://api.groq.com/openai/v1/chat/completions")
 		self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer secret")
+		self.assertIn("JSON", post.call_args.kwargs["json"]["messages"][0]["content"].upper())
 
 	@patch("quantumberg_ai.services.ai_education.llm._provider")
 	@patch("quantumberg_ai.services.ai_education.llm.requests.post")

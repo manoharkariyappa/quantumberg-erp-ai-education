@@ -186,7 +186,14 @@ def generate_json(prompt, system_instruction, response_schema=None):
 		{
 			"model": model,
 			"messages": [
-				{"role": "system", "content": system_instruction},
+				{
+					"role": "system",
+					"content": (
+						f"{system_instruction}\nReturn valid JSON only."
+						if doc.provider_name == "Groq"
+						else system_instruction
+					),
+				},
 				{"role": "user", "content": prompt},
 			],
 			"response_format": {"type": "json_object"},
