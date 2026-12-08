@@ -87,6 +87,16 @@ def _post(url, api_key, payload, provider):
 
 		detail = (response.text or "No response body")[:1000].replace(api_key, "[REDACTED]")
 		status = response.status_code
+		if (
+			provider == "Groq"
+			and status == 400
+			and "messages[1].content must be a string" in detail.casefold()
+		):
+			raise ProviderError(
+				"Groq rejected image input for the configured model. Set Model Name in AI Provider "
+				"Settings to a Groq vision-capable model; text-only models cannot process scanned "
+				"answer sheets."
+			)
 		if (status == 429 or 500 <= status < 600) and attempt + 1 < attempts:
 			frappe.logger("quantumberg_ai_education").warning(
 				{

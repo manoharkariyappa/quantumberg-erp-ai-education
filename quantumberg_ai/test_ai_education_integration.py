@@ -77,6 +77,25 @@ class TestAIEducationIntegration(FrappeTestCase):
 		content = post.call_args.kwargs["json"]["messages"][1]["content"]
 		self.assertEqual(content[1]["image_url"]["url"], "data:image/png;base64,aW1hZ2U=")
 
+	@patch("quantumberg_ai.services.ai_education.llm.get_request_timeout", return_value=30)
+	@patch("quantumberg_ai.services.ai_education.llm.get_max_retries", return_value=0)
+	@patch("quantumberg_ai.services.ai_education.llm.requests.post")
+	def test_groq_text_only_model_returns_clear_vision_error(self, post, _retries, _timeout):
+		post.return_value = Mock(
+			ok=False,
+			status_code=400,
+			text='{"error":{"message":"messages[1].content must be a string"}}',
+			headers={},
+		)
+
+		with self.assertRaisesRegex(ProviderError, "vision-capable model"):
+			_post(
+				"https://api.groq.com/openai/v1/chat/completions",
+				"secret",
+				{},
+				"Groq",
+			)
+
 	@patch("quantumberg_ai.services.provider.requests.get")
 	@patch("quantumberg_ai.services.provider.frappe")
 	def test_groq_provider_connection_check_uses_default_api_url(self, frappe_mock, get):
