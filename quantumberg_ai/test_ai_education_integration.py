@@ -197,6 +197,37 @@ class TestAIEducationIntegration(FrappeTestCase):
 		self.assertEqual(result["reference_answer"], "AI reference answer")
 		self.assertNotIn("insufficient_syllabus_support", result["flags"])
 
+	def test_invalid_null_marks_are_retried_before_failing_evaluation(self):
+		def grading_response(marks):
+			return {
+				"sufficient_syllabus_support": True,
+				"reference_answer": "AI reference answer",
+				"evaluation": "Correct",
+				"awarded_marks": marks,
+				"confidence": 0.9,
+				"explanation": "Validated.",
+				"feedback": "Correct.",
+			}
+
+		with patch(
+			"quantumberg_ai.services.ai_education.native_workflow.generate_json",
+			side_effect=[grading_response(None), grading_response(2), grading_response(2)],
+		) as generate_json:
+			result = native_workflow._evaluate_question(
+				"COURSE-1",
+				{
+					"question_number": "12",
+					"question_type": "Short answer",
+					"question_text": "What is 1 + 1?",
+					"maximum_marks": 2,
+				},
+				{"student_answer": "2", "ocr_confidence": 0.9},
+				[],
+			)
+
+		self.assertEqual(generate_json.call_count, 3)
+		self.assertEqual(result["awarded_marks"], 2)
+
 	def test_question_scores_are_verified_and_disagreements_are_re_evaluated(self):
 		def grading_response(marks):
 			return {

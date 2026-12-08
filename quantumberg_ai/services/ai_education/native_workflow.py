@@ -688,6 +688,25 @@ def _extract_student_answers(result, plan, questions):
 	return result_map
 
 
+def _generate_question_grade(prompt, system_instruction, maximum, number, stage):
+	response = generate_json(prompt, system_instruction, QUESTION_EVALUATION_SCHEMA)
+	try:
+		_validated_awarded_marks(response, maximum, number, stage)
+		_validated_confidence(response, number, stage)
+	except ProviderError:
+		response = generate_json(
+			prompt
+			+ "\nYour previous response was invalid. Return every required field. "
+			"`awarded_marks` must be a finite JSON number within the allowed marks, never null. "
+			"`confidence` must be a finite JSON number from 0 to 1.",
+			system_instruction,
+			QUESTION_EVALUATION_SCHEMA,
+		)
+		_validated_awarded_marks(response, maximum, number, f"{stage} retry")
+		_validated_confidence(response, number, f"{stage} retry")
+	return response
+
+
 def _evaluate_question(course, question, answer, paper_warnings):
 	number = str(question["question_number"])
 	maximum = question.get("maximum_marks")
@@ -705,32 +724,46 @@ def _evaluate_question(course, question, answer, paper_warnings):
 	if paper_warnings:
 		flags.append("question_paper_requires_review")
 
-	response = generate_json(
+	primary_prompt = (
 		"Act as an examiner and use your subject knowledge to formulate a concise reference answer "
 		"and evaluate the student semantically. Accept equivalent wording, numerical correctness, "
 		"and relevant reasoning steps. Award partial marks only when justified. If the question or "
 		"answer is ambiguous or cannot be validated reliably, set sufficient_syllabus_support=false "
-		"and do not invent facts. Never exceed maximum marks.\n\n"
+		"and do not invent facts. `awarded_marks` must always be a JSON number between 0 and the "
+		"maximum marks, never null. `confidence` must always be a JSON number between 0 and 1. "
+		"Never exceed maximum marks.\n\n"
 		f"Question {number} ({question['question_type']}): {question['question_text']}\n"
 		f"Maximum marks: {maximum:g}\n"
-		f"Student answer: {student_answer or '[No answer provided]'}",
+		f"Student answer: {student_answer or '[No answer provided]'}"
+	)
+	response = _generate_question_grade(
+		primary_prompt,
 		"You are a careful examiner validating answers from AI subject knowledge. "
 		"Do not require or reference uploaded course syllabus documents.",
-		QUESTION_EVALUATION_SCHEMA,
+		maximum,
+		number,
+		"primary evaluation",
 	)
 	primary_marks = _validated_awarded_marks(response, maximum, number, "primary evaluation")
 	primary_confidence = _validated_confidence(response, number, "primary evaluation")
-	verification = generate_json(
+	verification_prompt = (
 		"Independently grade the student's response using your subject knowledge. "
 		"Do not infer beyond the question, or see/imitate another evaluator's marks. "
 		"Use semantic correctness and justified partial credit. Return the evidence-supported "
-		"reference answer, marks, confidence, explanation, and feedback. Do not exceed maximum marks.\n\n"
+		"reference answer, marks, confidence, explanation, and feedback. `awarded_marks` must "
+		"always be a JSON number between 0 and maximum marks, never null. `confidence` must "
+		"always be a JSON number between 0 and 1. Do not exceed maximum marks.\n\n"
 		f"Question {number} ({question['question_type']}): {question['question_text']}\n"
 		f"Maximum marks: {maximum:g}\n"
-		f"Student answer: {student_answer or '[No answer provided]'}",
+		f"Student answer: {student_answer or '[No answer provided]'}"
+	)
+	verification = _generate_question_grade(
+		verification_prompt,
 		"You are an independent second examiner. Grade from the question and AI subject knowledge, "
 		"without assumptions or uploaded syllabus documents.",
-		QUESTION_EVALUATION_SCHEMA,
+		maximum,
+		number,
+		"independent verification",
 	)
 	verification_marks = _validated_awarded_marks(verification, maximum, number, "independent verification")
 	verification_confidence = _validated_confidence(verification, number, "independent verification")
@@ -748,18 +781,25 @@ def _evaluate_question(course, question, answer, paper_warnings):
 	)
 	recommendation = None
 	if difference > disagreement_limit:
-		recommendation = generate_json(
+		recommendation_prompt = (
 			"Resolve this grading disagreement as a senior examiner. Use subject knowledge and "
 			"the student answer; do not reward unsupported claims. Review both proposed "
 			"scores, choose a defensible final score with partial credit where justified, and "
-			"explain the decision. Never exceed maximum marks.\n\n"
+			"explain the decision. `awarded_marks` must always be a JSON number between 0 and "
+			"maximum marks, never null. `confidence` must always be a JSON number between 0 and 1. "
+			"Never exceed maximum marks.\n\n"
 			f"Question {number}: {question['question_text']}\n"
 			f"Maximum marks: {maximum:g}\n"
 			f"Student answer: {student_answer or '[No answer provided]'}\n"
 			f"Primary score: {primary_marks:g}/{maximum:g}; {response.get('explanation', '')}\n"
-			f"Independent score: {verification_marks:g}/{maximum:g}; {verification.get('explanation', '')}",
+			f"Independent score: {verification_marks:g}/{maximum:g}; {verification.get('explanation', '')}"
+		)
+		recommendation = _generate_question_grade(
+			recommendation_prompt,
 			"You are the final examiner. Resolve conflicting evaluations transparently and conservatively.",
-			QUESTION_EVALUATION_SCHEMA,
+			maximum,
+			number,
+			"final re-evaluation",
 		)
 		final_marks = _validated_awarded_marks(recommendation, maximum, number, "final re-evaluation")
 		final_confidence = _validated_confidence(recommendation, number, "final re-evaluation")

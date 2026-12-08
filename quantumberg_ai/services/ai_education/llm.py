@@ -190,8 +190,18 @@ def generate_json(prompt, system_instruction, response_schema=None):
 					"role": "system",
 					"content": (
 						f"{system_instruction}\nReturn valid JSON only."
+						+ (
+							f"\nFollow this JSON schema exactly: {json.dumps(response_schema)}"
+							if response_schema
+							else ""
+						)
 						if doc.provider_name == "Groq"
-						else system_instruction
+						else (
+							f"{system_instruction}\nFollow this JSON schema exactly: "
+							f"{json.dumps(response_schema)}"
+							if response_schema
+							else system_instruction
+						)
 					),
 				},
 				{"role": "user", "content": prompt},
