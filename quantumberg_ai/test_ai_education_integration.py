@@ -10,7 +10,14 @@ from quantumberg_ai.services.ai_education.evaluation import (
 	enqueue_answer_processing,
 	sanitize_student_text,
 )
-from quantumberg_ai.services.ai_education.llm import ProviderError, _model, _post
+from quantumberg_ai.services.ai_education.llm import (
+	ProviderError,
+	_model,
+	_post,
+	generate_content,
+	generate_json,
+)
+from quantumberg_ai.services import provider as provider_service
 
 
 class TestAIEducationIntegration(FrappeTestCase):
@@ -35,6 +42,60 @@ class TestAIEducationIntegration(FrappeTestCase):
 
 		self.assertEqual(result, {"ok": True})
 		self.assertEqual(post.call_count, 2)
+
+	@patch("quantumberg_ai.services.ai_education.llm._provider")
+	@patch("quantumberg_ai.services.ai_education.llm.requests.post")
+	def test_groq_uses_openai_compatible_chat_api(self, post, provider):
+		config = frappe._dict(
+			provider_name="Groq",
+			model_name="llama-3.3-70b-versatile",
+			api_base_url=None,
+		)
+		provider.return_value = (config, "secret")
+		response = Mock(ok=True)
+		response.json.return_value = {"choices": [{"message": {"content": '{"result":"ok"}'}}]}
+		post.return_value = response
+
+		result = generate_json("prompt", "system")
+
+		self.assertEqual(result, {"result": "ok"})
+		self.assertEqual(post.call_args.args[0], "https://api.groq.com/openai/v1/chat/completions")
+		self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer secret")
+
+	@patch("quantumberg_ai.services.ai_education.llm._provider")
+	@patch("quantumberg_ai.services.ai_education.llm.requests.post")
+	def test_groq_uses_openai_compatible_vision_payload(self, post, provider):
+		config = frappe._dict(provider_name="Groq", model_name="vision-model", api_base_url=None)
+		provider.return_value = (config, "secret")
+		response = Mock(ok=True)
+		response.json.return_value = {"choices": [{"message": {"content": "Q1: 2 + 2 = 4"}}]}
+		post.return_value = response
+
+		result = generate_content("Transcribe", b"image", "image/png")
+
+		self.assertEqual(result, "Q1: 2 + 2 = 4")
+		content = post.call_args.kwargs["json"]["messages"][1]["content"]
+		self.assertEqual(content[1]["image_url"]["url"], "data:image/png;base64,aW1hZ2U=")
+
+	@patch("quantumberg_ai.services.provider.requests.get")
+	@patch("quantumberg_ai.services.provider.frappe")
+	def test_groq_provider_connection_check_uses_default_api_url(self, frappe_mock, get):
+		doc = Mock(
+			enabled=1,
+			provider_name="Groq",
+			api_base_url=None,
+		)
+		doc.has_permission.return_value = True
+		doc.get_password.return_value = "secret"
+		frappe_mock.session.user = "Administrator"
+		frappe_mock.get_doc.return_value = doc
+		get.return_value = Mock(ok=True)
+
+		result = provider_service.test_provider("GROQ-1")
+
+		self.assertTrue(result["success"])
+		self.assertEqual(get.call_args.args[0], "https://api.groq.com/openai/v1/models")
+		self.assertEqual(get.call_args.kwargs["headers"]["Authorization"], "Bearer secret")
 
 	def test_sanitize_student_text_removes_identity(self):
 		sheet = frappe._dict(

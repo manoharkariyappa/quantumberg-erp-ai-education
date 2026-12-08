@@ -26,7 +26,7 @@
    "fieldname": "provider_name",
    "fieldtype": "Select",
    "label": "Provider Name",
-   "options": "OpenAI\nGoogle AI Studio\nOpenRouter\nOpenCode Agent\nNotebook LM"
+   "options": "OpenAI\nGoogle AI Studio\nOpenRouter\nOpenCode Agent\nNotebook LM\nGroq"
   },
   {
    "fieldname": "api_key",

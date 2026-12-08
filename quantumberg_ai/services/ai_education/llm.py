@@ -14,6 +14,7 @@ from .settings import get_embedding_dimensions, get_embedding_model, get_max_ret
 PROVIDER_URLS = {
 	"OpenAI": "https://api.openai.com/v1",
 	"OpenRouter": "https://openrouter.ai/api/v1",
+	"Groq": "https://api.groq.com/openai/v1",
 }
 GOOGLE_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 GOOGLE_RETIRED_MODELS = {
@@ -51,7 +52,7 @@ def _provider():
 	api_key = doc.get_password("api_key")
 	if not api_key:
 		raise ProviderError(f"Configure the API key for {doc.provider_name} in AI Provider Settings.")
-	if doc.provider_name not in ("Google AI Studio", "OpenAI", "OpenRouter"):
+	if doc.provider_name not in ("Google AI Studio", "OpenAI", "OpenRouter", "Groq"):
 		raise ProviderError(
 			f"{doc.provider_name} does not expose a supported text and embedding API for education evaluation."
 		)

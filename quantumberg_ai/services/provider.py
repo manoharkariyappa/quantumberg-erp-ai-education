@@ -6,6 +6,7 @@ import frappe
 PROVIDER_URLS = {
     "OpenAI": "https://api.openai.com/v1",
     "OpenRouter": "https://openrouter.ai/api/v1",
+    "Groq": "https://api.groq.com/openai/v1",
 }
 
 
@@ -36,7 +37,7 @@ def test_provider(name):
     provider = doc.provider_name
 
     try:
-        if provider in ("OpenAI", "OpenRouter"):
+        if provider in ("OpenAI", "OpenRouter", "Groq"):
             base_url = (
                 doc.api_base_url or PROVIDER_URLS[provider]
             ).rstrip("/")
