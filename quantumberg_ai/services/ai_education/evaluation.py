@@ -108,7 +108,7 @@ def _read_answer_file(data, file_name):
 				ocr_texts = []
 				for image in page.images:
 					image_mime = mimetypes.guess_type(image.name or "")[0] or "image/png"
-					redacted, redacted_mime = redact_header(image.data, image_mime)
+					redacted, redacted_mime = redact_header(image.data, image_mime, fraction=0.06)
 					ocr_texts.append(
 						generate_content(OCR_ANSWER_PROMPT, inline_part(redacted, redacted_mime))
 					)
@@ -121,7 +121,7 @@ def _read_answer_file(data, file_name):
 			pages.append({"page_number": index, "text": text})
 	elif extension in (".png", ".jpg", ".jpeg", ".webp"):
 		mime_type = mimetypes.guess_type(file_name)[0] or "image/png"
-		redacted, redacted_mime = redact_header(data, mime_type)
+		redacted, redacted_mime = redact_header(data, mime_type, fraction=0.06)
 		pages.append(
 			{
 				"page_number": 1,

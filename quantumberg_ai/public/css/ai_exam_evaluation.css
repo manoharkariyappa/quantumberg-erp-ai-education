@@ -557,8 +557,7 @@
 	font-size: 10px;
 }
 
-.qae-paper-preview,
-.qae-answer-preview {
+.qae-paper-preview {
 	display: -webkit-box;
 	min-height: 65px;
 	margin-top: 6px;
@@ -575,9 +574,20 @@
 }
 
 .qae-answer-preview {
+	display: block;
+	min-height: 65px;
+	margin-top: 6px;
+	padding: 8px;
+	overflow: visible;
 	color: #41409a;
+	background: #fff;
+	border: 1px solid #eee8f3;
+	border-radius: 6px;
 	font-family: "Segoe Print", "Comic Sans MS", cursive;
 	font-size: 12px;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 
 .qae-reference-card {

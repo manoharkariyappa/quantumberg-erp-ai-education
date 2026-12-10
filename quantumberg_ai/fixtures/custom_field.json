@@ -119,6 +119,18 @@
 	},
 	{
 		"doctype": "Custom Field",
+		"name": "Assessment Plan-custom_reference_answer_file",
+		"dt": "Assessment Plan",
+		"fieldname": "custom_reference_answer_file",
+		"label": "Official Reference Answers",
+		"fieldtype": "Attach",
+		"description": "Upload a text-based PDF, DOCX or TXT. Prefix answers with labels such as Q1 or Question 2 so numbered steps inside answers are not mistaken for question headings. This is the authoritative grading source; AI will not create or replace answers.",
+		"insert_after": "custom_question_paper_status",
+		"allow_on_submit": 1,
+		"no_copy": 1
+	},
+	{
+		"doctype": "Custom Field",
 		"name": "Assessment Plan-custom_question_count",
 		"dt": "Assessment Plan",
 		"fieldname": "custom_question_count",
@@ -138,6 +150,17 @@
 		"fieldtype": "Code",
 		"options": "JSON",
 		"insert_after": "custom_question_count",
+		"allow_on_submit": 1
+	},
+	{
+		"doctype": "Custom Field",
+		"name": "Assessment Plan-custom_ai_evaluation_instructions",
+		"dt": "Assessment Plan",
+		"fieldname": "custom_ai_evaluation_instructions",
+		"label": "AI Evaluation Instructions",
+		"fieldtype": "Long Text",
+		"description": "Optional marking guidance for all answers in this assessment, such as accepted alternatives and partial-credit rules. Question-paper marks remain authoritative.",
+		"insert_after": "custom_question_data",
 		"allow_on_submit": 1
 	},
 	{

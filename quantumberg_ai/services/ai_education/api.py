@@ -216,6 +216,7 @@ def get_assessment_plan_context(assessment_plan):
 		"academic_term": plan.academic_term,
 		"student_group": plan.student_group,
 		"maximum_assessment_score": plan.maximum_assessment_score,
+		"reference_answer_file": plan.get("custom_reference_answer_file"),
 		"assessment_group": plan.assessment_group,
 		"criteria": [
 			{"assessment_criteria": row.assessment_criteria, "maximum_score": row.maximum_score}

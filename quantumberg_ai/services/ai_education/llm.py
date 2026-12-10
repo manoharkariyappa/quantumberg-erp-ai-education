@@ -9,7 +9,13 @@ import time
 import frappe
 import requests
 
-from .settings import get_embedding_dimensions, get_embedding_model, get_max_retries, get_request_timeout
+from .settings import (
+	get_embedding_dimensions,
+	get_embedding_model,
+	get_max_completion_tokens,
+	get_max_retries,
+	get_request_timeout,
+)
 
 PROVIDER_URLS = {
 	"OpenAI": "https://api.openai.com/v1",
@@ -17,13 +23,14 @@ PROVIDER_URLS = {
 	"Groq": "https://api.groq.com/openai/v1",
 }
 GOOGLE_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
-GOOGLE_RETIRED_MODELS = {
-	"gemini-2.5-flash": "gemini-3.5-flash-lite",
-}
 
 
 class ProviderError(Exception):
 	"""Raised when the configured AI provider cannot perform a requested operation."""
+
+
+class ProviderQuotaError(ProviderError):
+	"""Raised when the provider's request quota has been exhausted."""
 
 
 def _sleep(seconds):
@@ -33,9 +40,15 @@ def _sleep(seconds):
 
 def _retry_after(response):
 	try:
-		return min(30.0, max(0.0, float(response.headers.get("Retry-After", "0"))))
+		header_value = response.headers.get("Retry-After", "0")
 	except (AttributeError, TypeError, ValueError):
-		return 0.0
+		header_value = "0"
+	try:
+		return min(30.0, max(0.0, float(header_value)))
+	except (TypeError, ValueError):
+		body = getattr(response, "text", "") or ""
+		match = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*s", body, re.IGNORECASE)
+		return min(30.0, float(match.group(1))) if match else 0.0
 
 
 def _provider():
@@ -87,6 +100,22 @@ def _post(url, api_key, payload, provider):
 
 		detail = (response.text or "No response body")[:1000].replace(api_key, "[REDACTED]")
 		status = response.status_code
+		detail_lower = detail.casefold()
+		if provider == "OpenRouter" and status == 402:
+			raise ProviderError(
+				"OpenRouter has insufficient credits for this request. Add credits or lower "
+				"ai_education_max_completion_tokens in site configuration. "
+				f"Details: {detail}"
+			)
+		if status == 429 and (
+			"quota exceeded" in detail_lower
+			or "free_tier" in detail_lower
+			or "resource_exhausted" in detail_lower
+		):
+			raise ProviderQuotaError(
+				f"{provider} request quota is exhausted. Check provider billing and rate limits, "
+				f"or configure a provider with available quota. Details: {detail}"
+			)
 		if (
 			provider == "Groq"
 			and status == 400
@@ -115,8 +144,6 @@ def _model(doc):
 	model = str(doc.model_name or "").strip()
 	if not model:
 		raise ProviderError(f"Set the model name in AI Provider Settings for {doc.provider_name}.")
-	if doc.provider_name == "Google AI Studio":
-		model = GOOGLE_RETIRED_MODELS.get(model, model)
 	return model
 
 
@@ -156,14 +183,23 @@ def _parse_json(text, provider):
 	return response
 
 
-def generate_json(prompt, system_instruction, response_schema=None):
+def generate_json(
+	prompt,
+	system_instruction,
+	response_schema=None,
+	max_completion_tokens=None,
+	parts=None,
+	reasoning_effort=None,
+):
 	doc, api_key = _provider()
 	model = _model(doc)
+	if max_completion_tokens is None:
+		max_completion_tokens = get_max_completion_tokens()
 	if doc.provider_name == "Google AI Studio":
 		config = {
 			"responseMimeType": "application/json",
 			"temperature": 0.1,
-			"maxOutputTokens": 8192,
+			"maxOutputTokens": max_completion_tokens,
 		}
 		if response_schema:
 			config["responseSchema"] = response_schema
@@ -171,7 +207,7 @@ def generate_json(prompt, system_instruction, response_schema=None):
 			f"{GOOGLE_API_BASE}/models/{model}:generateContent",
 			api_key,
 			{
-				"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+				"contents": [{"role": "user", "parts": [{"text": prompt}, *(parts or [])]}],
 				"systemInstruction": {"parts": [{"text": system_instruction}]},
 				"generationConfig": config,
 			},
@@ -180,42 +216,63 @@ def generate_json(prompt, system_instruction, response_schema=None):
 		return _parse_json(_google_text_response(data), doc.provider_name)
 
 	base_url = (doc.api_base_url or PROVIDER_URLS[doc.provider_name]).rstrip("/")
-	data = _post(
-		f"{base_url}/chat/completions",
-		api_key,
-		{
-			"model": model,
-			"messages": [
+	openai_parts = [{"type": "text", "text": prompt}]
+	for part in parts or []:
+		inline = part.get("inline_data") or part.get("inlineData") if isinstance(part, dict) else None
+		if inline:
+			openai_parts.append(
 				{
-					"role": "system",
-					"content": (
-						f"{system_instruction}\nReturn valid JSON only."
-						+ (
-							f"\nFollow this JSON schema exactly: {json.dumps(response_schema)}"
-							if response_schema
-							else ""
+					"type": "image_url",
+					"image_url": {
+						"url": (
+							f"data:{inline.get('mime_type') or inline.get('mimeType') or 'image/png'};"
+							f"base64,{inline.get('data')}"
 						)
-						if doc.provider_name == "Groq"
-						else (
-							f"{system_instruction}\nFollow this JSON schema exactly: "
-							f"{json.dumps(response_schema)}"
-							if response_schema
-							else system_instruction
-						)
-					),
-				},
-				{"role": "user", "content": prompt},
-			],
-			"response_format": {"type": "json_object"},
-			"temperature": 0.1,
-		},
-		doc.provider_name,
-	)
+					},
+				}
+			)
+	payload = {
+		"model": model,
+		"messages": [
+			{
+				"role": "system",
+				"content": (
+					f"{system_instruction}\nReturn valid JSON only."
+					+ (
+						f"\nFollow this JSON schema exactly: {json.dumps(response_schema)}"
+						if response_schema
+						else ""
+					)
+					if doc.provider_name == "Groq"
+					else (
+						f"{system_instruction}\nFollow this JSON schema exactly: "
+						f"{json.dumps(response_schema)}"
+						if response_schema
+						else system_instruction
+					)
+				),
+			},
+			{"role": "user", "content": openai_parts if parts else prompt},
+		],
+		"response_format": {"type": "json_object"},
+		"temperature": 0.1,
+	}
+	if max_completion_tokens is not None:
+		token_parameter = "max_tokens" if doc.provider_name == "OpenRouter" else "max_completion_tokens"
+		payload[token_parameter] = max_completion_tokens
+	if reasoning_effort and doc.provider_name == "OpenRouter":
+		payload["reasoning"] = {"effort": reasoning_effort}
+	data = _post(f"{base_url}/chat/completions", api_key, payload, doc.provider_name)
 	try:
-		text = data["choices"][0]["message"]["content"]
+		choice = data["choices"][0]
+		text = choice["message"]["content"]
 	except (KeyError, IndexError, TypeError) as exc:
 		raise ProviderError(f"{doc.provider_name} returned no usable content.") from exc
 	if not isinstance(text, str) or not text.strip():
+		if isinstance(choice, dict) and choice.get("finish_reason") == "length":
+			raise ProviderError(
+				f"{doc.provider_name} reached its completion-token limit before returning content."
+			)
 		raise ProviderError(f"{doc.provider_name} returned empty content.")
 	return _parse_json(text, doc.provider_name)
 
@@ -223,6 +280,7 @@ def generate_json(prompt, system_instruction, response_schema=None):
 def generate_content(prompt, data_bytes=None, mime_type=None):
 	doc, api_key = _provider()
 	model = _model(doc)
+	max_completion_tokens = get_max_completion_tokens()
 	if doc.provider_name == "Google AI Studio":
 		parts = [{"text": prompt}]
 		if data_bytes is not None:
@@ -237,7 +295,10 @@ def generate_content(prompt, data_bytes=None, mime_type=None):
 		data = _post(
 			f"{GOOGLE_API_BASE}/models/{model}:generateContent",
 			api_key,
-			{"contents": [{"role": "user", "parts": parts}]},
+			{
+				"contents": [{"role": "user", "parts": parts}],
+				"generationConfig": {"maxOutputTokens": max_completion_tokens},
+			},
 			doc.provider_name,
 		)
 		return _google_text_response(data)
@@ -257,19 +318,17 @@ def generate_content(prompt, data_bytes=None, mime_type=None):
 			}
 		)
 	base_url = (doc.api_base_url or PROVIDER_URLS[doc.provider_name]).rstrip("/")
-	data = _post(
-		f"{base_url}/chat/completions",
-		api_key,
-		{
-			"model": model,
-			"messages": [
-				{"role": "system", "content": "Transcribe only visible text. Do not solve questions."},
-				{"role": "user", "content": content},
-			],
-			"temperature": 0,
-		},
-		doc.provider_name,
-	)
+	payload = {
+		"model": model,
+		"messages": [
+			{"role": "system", "content": "Transcribe only visible text. Do not solve questions."},
+			{"role": "user", "content": content},
+		],
+		"temperature": 0,
+	}
+	token_parameter = "max_tokens" if doc.provider_name == "OpenRouter" else "max_completion_tokens"
+	payload[token_parameter] = max_completion_tokens
+	data = _post(f"{base_url}/chat/completions", api_key, payload, doc.provider_name)
 	try:
 		result = data["choices"][0]["message"]["content"]
 	except (KeyError, IndexError, TypeError) as exc:

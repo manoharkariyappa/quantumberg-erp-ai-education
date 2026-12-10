@@ -416,6 +416,9 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 					<div class="qai-context-paper"><span>${__("Question Paper")}</span>${plan.custom_question_paper
 						? `${fileLink(plan.custom_question_paper, plan.custom_question_paper.split("/").pop())}<span class="qai-status">${escapeHtml(plan.custom_question_paper_status || __("Attached"))}</span>`
 						: `<span class="qai-muted">${__("No paper attached")}</span>`}</div>
+					<div class="qai-context-paper"><span>${__("Official Reference Answers")}</span>${plan.reference_answer_file
+						? fileLink(plan.reference_answer_file, plan.reference_answer_file.split("/").pop())
+						: `<span class="qai-muted">${__("Upload on the Assessment Plan before evaluation")}</span>`}</div>
 				</div>
 			</header>
 
@@ -495,7 +498,7 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 							<div class="qai-evidence-grid">
 								<article><h4>▤ ${__("Question Paper (Original)")}</h4>${fileLink(plan.custom_question_paper, __("Open question paper"))}<p>${escapeHtml(activeQuestion.question_text)}</p></article>
 								<article><h4>▧ ${__("Student Answer (Uploaded)")}</h4>${fileLink(review.answer_sheet, __("Open answer sheet"))}<p>${escapeHtml(activeQuestion.student_answer || __("No answer found"))}</p></article>
-								<article class="qai-reference"><h4>✦ ${__("AI Reference Answer")}</h4><p>${escapeHtml(activeQuestion.reference_answer || __("No supported reference answer available; teacher review required."))}</p><small>${escapeHtml((activeQuestion.syllabus_sources || []).map(source => [source.chapter, source.topic, source.page_number ? `${__("Page")} ${source.page_number}` : ""].filter(Boolean).join(" · ")).join(" / ") || __("Validated by AI subject knowledge"))}</small></article>
+								<article class="qai-reference"><h4>✦ ${__("Uploaded Reference Answer")}</h4><p>${escapeHtml(activeQuestion.reference_answer || __("No uploaded reference answer; teacher review required."))}</p><small>${escapeHtml(activeQuestion.reference_source || __("Official answer key from the Assessment Plan"))}</small></article>
 							</div>
 							<div class="qai-stage-grid">
 								<article><h4>✧ ${__("AI Evaluation (Primary)")}</h4><strong>${escapeHtml(activeQuestion.primary_marks ?? activeQuestion.awarded_marks)} / ${escapeHtml(activeQuestion.maximum_marks)}</strong><p>${escapeHtml(activeQuestion.explanation || "")}</p></article>
@@ -728,7 +731,7 @@ frappe.pages["quantumberg-ai-education"].on_page_load = function (wrapper) {
 					</div>
 					<p><strong>${__("Question")}:</strong> ${escapeHtml(question.question_text)}</p>
 					<p><strong>${__("Student answer")}:</strong> ${escapeHtml(question.student_answer || __("No answer found"))}</p>
-					<p><strong>${__("Syllabus-grounded reference")}:</strong> ${escapeHtml(question.reference_answer || __("No supported reference answer; teacher review required."))}</p>
+					<p><strong>${__("Uploaded reference answer")}:</strong> ${escapeHtml(question.reference_answer || __("No uploaded reference answer; teacher review required."))}</p>
 					<p><strong>${__("AI explanation")}:</strong> ${escapeHtml(question.explanation || "")}</p>
 					<div class="qai-review-sources"><strong>${__("Syllabus sources")}:</strong> ${escapeHtml((question.syllabus_sources || []).map(source => [
 						source.chapter, source.topic, source.page_number ? `${__("Page")} ${source.page_number}` : ""

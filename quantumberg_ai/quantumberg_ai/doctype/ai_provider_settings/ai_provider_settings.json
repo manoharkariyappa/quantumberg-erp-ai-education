@@ -35,8 +35,9 @@
   },
   {
    "fieldname": "model_name",
-   "fieldtype": "Data",
-   "label": "Model Name"
+   "fieldtype": "Select",
+   "label": "Model Name",
+   "description": "Save the provider settings, then fetch models available to this API key."
   },
   {
    "fieldname": "api_base_url",

@@ -19,6 +19,7 @@ DEFAULT_CHUNK_OVERLAP = 120
 DEFAULT_BATCH_SIZE = 8
 DEFAULT_TIMEOUT = 60
 DEFAULT_MAX_RETRIES = 3
+DEFAULT_MAX_COMPLETION_TOKENS = 4096
 DEFAULT_SIMILARITY_THRESHOLD = 0.30
 DEFAULT_MAX_FILE_SIZE_MB = 20
 
@@ -94,6 +95,13 @@ def get_request_timeout():
 
 def get_max_retries():
 	return max(0, cint(get_site_setting("max_retries", DEFAULT_MAX_RETRIES)))
+
+
+def get_max_completion_tokens():
+	value = cint(get_site_setting("max_completion_tokens", DEFAULT_MAX_COMPLETION_TOKENS))
+	if value < 1:
+		frappe.throw("AI Education max completion tokens must be a positive integer.")
+	return value
 
 
 def get_similarity_threshold():

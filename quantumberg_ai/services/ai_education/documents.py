@@ -273,7 +273,7 @@ def split_document_into_chunks(extracted, token_target=None, overlap_tokens=None
 	return chunks
 
 
-def redact_header(data, mime_type, fraction=0.18):
+def redact_header(data, mime_type, fraction=0.06):
 	"""Whiten the top of an image so student identifying headers are not sent to Gemini."""
 
 	from PIL import Image, ImageDraw
