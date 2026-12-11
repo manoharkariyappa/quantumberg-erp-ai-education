@@ -396,5 +396,41 @@
 		"insert_after": "custom_ai_moderated_by",
 		"read_only": 1,
 		"allow_on_submit": 1
+	},
+	{
+		"doctype": "Custom Field",
+		"name": "Assessment Result-custom_ai_preprocessed_pages",
+		"dt": "Assessment Result",
+		"fieldname": "custom_ai_preprocessed_pages",
+		"label": "Preprocessed Answer Sheet Pages",
+		"fieldtype": "Long Text",
+		"insert_after": "custom_answer_sheet",
+		"hidden": 1,
+		"read_only": 1,
+		"allow_on_submit": 1
+	},
+	{
+		"doctype": "Custom Field",
+		"name": "Assessment Result-custom_ai_preprocessing_status",
+		"dt": "Assessment Result",
+		"fieldname": "custom_ai_preprocessing_status",
+		"label": "Preprocessing Status",
+		"fieldtype": "Select",
+		"options": "Not Started\nQueued\nProcessing\nCompleted\nFailed",
+		"default": "Not Started",
+		"insert_after": "custom_ai_preprocessed_pages",
+		"read_only": 1,
+		"allow_on_submit": 1
+	},
+	{
+		"doctype": "Custom Field",
+		"name": "Assessment Result-custom_ai_preprocessing_error",
+		"dt": "Assessment Result",
+		"fieldname": "custom_ai_preprocessing_error",
+		"label": "Preprocessing Error",
+		"fieldtype": "Small Text",
+		"insert_after": "custom_ai_preprocessing_status",
+		"read_only": 1,
+		"allow_on_submit": 1
 	}
 ]

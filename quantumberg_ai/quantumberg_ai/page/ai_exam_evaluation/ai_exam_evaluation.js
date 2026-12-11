@@ -14,6 +14,7 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 			<div class="qae-teacher"><span class="qae-notification">♧</span><span class="qae-avatar">T</span><b>${__("Teacher")}</b></div>
 		</header>
 		<section class="qae-context"></section>
+		<section class="qae-cohort-dashboard"></section>
 		<div class="qae-layout">
 			<aside class="qae-roster-panel"></aside>
 			<main class="qae-review-panel"><div class="qae-loading">${__("Loading assessments...")}</div></main>
@@ -25,6 +26,9 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 	const state = {
 		options: {},
 		data: {},
+		cohort: null,
+		previewProcessingFor: null,
+		pagesExpandedFor: null,
 		filters: {},
 		roster: [],
 		selectedStudent: null,
@@ -78,18 +82,34 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 		const years = state.options.academic_years || [];
 		const groups = state.options.student_groups || [];
 		const courses = state.options.courses || [];
-		root.find(".qae-context").html(`<label>${__("Assessment Plan")}<select class="qae-filter-plan">
-				<option value="">${__("Select assessment")}</option>${visiblePlans.map(item =>
-					`<option value="${esc(item.name)}" ${item.name === selectedPlan?.name ? "selected" : ""}>${esc(item.assessment_name || item.name)}</option>`
-				).join("")}</select></label>
-			<label>${__("Academic Year")}<select class="qae-filter-year"><option value="">${__("All years")}</option>
+		root.find(".qae-context").html(`<label>${__("Academic Year")}<select class="qae-filter-year"><option value="">${__("All years")}</option>
 				${years.map(item => `<option value="${esc(item.name)}" ${(state.filters.academic_year || selectedPlan?.academic_year) === item.name ? "selected" : ""}>${esc(item.name)}</option>`).join("")}</select></label>
 			<label>${__("Class / Section")}<select class="qae-filter-group"><option value="">${__("All groups")}</option>
 				${groups.map(item => `<option value="${esc(item.name)}" ${(state.filters.student_group || selectedPlan?.student_group) === item.name ? "selected" : ""}>${esc(item.student_group_name || item.name)}</option>`).join("")}</select></label>
 			<label>${__("Subject")}<select class="qae-filter-course"><option value="">${__("All subjects")}</option>
 				${courses.map(item => `<option value="${esc(item.name)}" ${(state.filters.course || selectedPlan?.course) === item.name ? "selected" : ""}>${esc(item.course_name || item.name)}</option>`).join("")}</select></label>
+			<label>${__("Assessment Plan")}<select class="qae-filter-plan">
+				<option value="">${__("Select assessment")}</option>${visiblePlans.map(item =>
+					`<option value="${esc(item.name)}" ${item.name === selectedPlan?.name ? "selected" : ""}>${esc(item.assessment_name || item.name)}</option>`
+				).join("")}</select></label>
+			<div class="qae-reference-plan">${__("Official Answers")}: ${selectedPlan?.custom_reference_answer_file
+				? `<a href="${esc(selectedPlan.custom_reference_answer_file)}" target="_blank" rel="noopener">${__("View uploaded answers")} ↗</a>`
+				: `<span>${__("Upload answers on the Assessment Plan before evaluation")}</span>`}</div>
 		`);
 		bindContext();
+	}
+
+	function renderCohort() {
+		const cohort = state.cohort;
+		if (!cohort) {
+			root.find(".qae-cohort-dashboard").empty();
+			return;
+		}
+		root.find(".qae-cohort-dashboard").html(`<details class="qae-cohort"><summary>${__('Cohort Analysis')} · ${esc(cohort.completed_evaluations)} ${__('approved evaluations')}</summary>
+			<div class="qae-cohort-metrics"><span>${__('Students')}: <b>${esc(cohort.total_students)}</b></span><span>${__('Class / Section')}: <b>${esc(cohort.class || '—')}</b></span><span>${__('Subject')}: <b>${esc(cohort.subject || '—')}</b></span><span>${__('Average marks')}: <b>${cohort.average_class_marks == null ? '—' : esc(cohort.average_class_marks)}</b></span><span>${__('Average percentage')}: <b>${cohort.average_class_percentage == null ? '—' : `${esc(cohort.average_class_percentage)}%`}</b></span></div>
+			${cohort.weak_topics?.length ? `<h4>${__('Topics needing support')}</h4><ul>${cohort.weak_topics.map(topic => `<li><b>${esc(topic.topic)}</b> · ${esc(topic.students_struggling)} ${__('students')} · ${esc(topic.recommendation)}</li>`).join('')}</ul>` : `<p>${__('No weak topics identified from approved results.')}</p>`}
+			${cohort.commonly_incorrect_questions?.length ? `<h4>${__('Commonly incorrect questions')}</h4><p>${cohort.commonly_incorrect_questions.map(item => `Q${esc(item.question_number)} (${esc(item.students)})`).join(' · ')}</p>` : ''}
+			${cohort.students_needing_support?.length ? `<h4>${__('Students who may need support')}</h4><p>${cohort.students_needing_support.map(item => `${esc(item.student_name || item.student)} (${esc(item.percentage)}%)`).join(' · ')}</p>` : ''}</details>`);
 	}
 
 	function renderRoster() {
@@ -158,7 +178,7 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 			root.find(".qae-evaluate-one").on("click", () => runEvaluation(row.student));
 			return;
 		}
-		const referenceSource = question.reference_source || __("Official reference answers uploaded to the Assessment Plan");
+		const referenceSource = question.reference_source || __("Official answers uploaded on the Assessment Plan");
 		const questionsNav = questions.map((item, index) => {
 			const flags = item.flags || [];
 			const isIssue = item.teacher_review_required || flags.length > 0;
@@ -166,11 +186,21 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 				<span>Q${esc(item.question_number)}</span><b>${esc(item.awarded_marks)} / ${esc(item.maximum_marks)}</b>${isIssue ? " !" : " ✓"}
 			</button>`;
 		}).join("");
+		const matchingPages = new Set((question.page_references || []).map(Number));
+		const pagePreviews = (review.preprocessed_pages || []).map(page => `
+			<button class="qae-page-thumb ${matchingPages.has(Number(page.page_number)) ? "matches-answer" : ""}" data-page="${esc(page.page_number)}" data-src="${esc(page.file_url)}" aria-label="${__('Open page')} ${esc(page.page_number)}">
+				<img src="${esc(page.file_url)}" alt="${__('Answer sheet page')} ${esc(page.page_number)}" loading="lazy">
+				<span>${__('Page')} ${esc(page.page_number)} · ${esc(page.width)}×${esc(page.height)}</span>
+			</button>`).join("");
 		root.find(".qae-review-panel").html(`<div class="qae-student-summary">
 				<div class="qae-student-id">♙</div><div><h2>${esc(review.student_name || review.student)}</h2><span>${__("Roll No.")} ${esc(row.group_roll_number || row.student)} · ${esc(selectedLabel(selectedPlan?.student_group, "student_groups"))} · ${esc(selectedLabel(selectedPlan?.course, "courses"))}</span></div>
 				<div class="qae-summary-total"><span>${__("Total Questions")}: <b>${questions.length}</b></span><span>${__("Maximum Marks")}: <b>${esc(review.total_marks)}</b></span><span>${__("AI Suggested")}: <b>${esc(review.marks)} / ${esc(review.total_marks)}</b></span></div>
 				<button class="btn btn-primary qae-approve" ${isApproved ? "disabled" : ""}>${isApproved ? __("Approved") : "✓ " + __("Approve Evaluation")}</button>
 			</div>
+			<details class="qae-page-section" ${state.pagesExpandedFor === review.name ? "open" : ""}>
+				<summary>${__('View Original Answer Sheet Pages')} <small>${__('Highlighted pages correspond to this question')}</small></summary>
+				${pagePreviews ? `<div class="qae-page-previews">${pagePreviews}</div>` : `<p class="qae-muted">${esc(review.preprocessing_status === "Queued" || review.preprocessing_status === "Processing" ? __('Preparing private page previews…') : review.preprocessing_error || __('Open this section to prepare PDF page previews.'))}</p>${review.preprocessing_status === "Queued" || review.preprocessing_status === "Processing" ? "" : `<button class="btn btn-default qae-retry-page-previews">${review.preprocessing_error ? __('Retry page preparation') : __('Prepare PDF pages')}</button>`}`}
+			</details>
 			<nav class="qae-question-nav">${questionsNav}</nav>
 			<div class="qae-question-title"><div><h2>${__("Question")} ${esc(question.question_number)}</h2><span>${__("Maximum Marks")}: ${esc(question.maximum_marks)}</span></div>
 				<p>${esc(question.question_text)}</p><div class="qae-question-controls">
@@ -181,25 +211,29 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 				<article class="qae-evidence-card"><h3>▤ ${__("Question (AI Extracted)")}</h3>
 					<span class="qae-muted">${__("Read directly from the answer sheet")}</span>
 					<div class="qae-paper-preview">${esc(question.question_text)}</div></article>
-				<article class="qae-evidence-card"><h3>▧ ${__("Student Answer Sheet (Handwritten)")}</h3>
+				<article class="qae-evidence-card"><h3>▧ ${__("AI Extracted Student Answer")}</h3>
 					${review.answer_sheet ? `<a href="${esc(review.answer_sheet)}" target="_blank" rel="noopener">${__("Open answer sheet")} ↗</a>` : `<span class="qae-muted">${__("No answer sheet")}</span>`}
+					<small class="qae-page-reference">${__('Original PDF page')}: ${(question.page_references || []).map(esc).join(', ') || '—'} · ${__('Type')}: ${esc(question.answer_type || 'text')}</small>
 					<div class="qae-answer-preview">${esc(question.student_answer || __("No answer found"))}</div></article>
-				<article class="qae-evidence-card qae-reference-card"><h3>✧ ${__("Uploaded Reference Answer")}</h3>
-					<p>${esc(question.reference_answer || __("No uploaded reference answer; teacher review required."))}</p>
+				<article class="qae-evidence-card qae-reference-card"><h3>✧ ${__("Official Uploaded Answer")}</h3>
+					<p>${esc(question.reference_answer || __("No uploaded answer found for this question; evaluation requires teacher review."))}</p>
 					<small>${esc(referenceSource)}</small></article>
+				<article class="qae-evidence-card"><h3>▤ ${__("Supplemental Syllabus Evidence")}</h3>
+					${(question.syllabus_sources || []).length ? question.syllabus_sources.map(source => `<div class="qae-syllabus-source"><small>${esc(source.chunk_id ? `Chunk ${source.chunk_id} · ` : '')}${esc(source.chapter || __('Syllabus'))}${source.topic ? ` · ${esc(source.topic)}` : ''}${source.page_number ? ` · ${__('Page')} ${esc(source.page_number)}` : ''}</small><p>${esc(source.content || '')}</p></div>`).join('') : `<p>${__('No supplemental syllabus evidence retrieved.')}</p>`}</article>
 			</div>
 			<div class="qae-stage-grid">
-				<article><h3>▣ ${__("AI Evaluation 1 (Primary)")}</h3><b>${esc(question.primary_marks ?? question.awarded_marks)} / ${esc(question.maximum_marks)}</b><p>${esc(question.explanation || "")}</p></article>
+				<article><h3>▣ ${__("AI Mark Rationale")}</h3><b>${esc(question.primary_marks ?? question.awarded_marks)} / ${esc(question.maximum_marks)}</b><p>${esc(question.explanation || "")}</p>${(question.missing_points || []).length ? `<strong>${__('Points not credited')}</strong><ul>${question.missing_points.map(point => `<li>${esc(point)}</li>`).join('')}</ul>` : ''}<p><b>${__('AI feedback')}:</b> ${esc(question.ai_feedback || question.feedback || '')}</p></article>
 				<article><h3>⬟ ${__("AI Verification 2 (Independent)")}</h3><b>${question.verification_marks == null ? __("Not run") : `${esc(question.verification_marks)} / ${esc(question.maximum_marks)}`}</b><p>${esc(question.verification_explanation || __("No independent verification details."))}</p></article>
 				<article><h3>⟳ ${__("AI Re-evaluation (Final Recommendation)")}</h3><b>${esc(question.awarded_marks)} / ${esc(question.maximum_marks)}</b><p>${esc(question.reevaluation_explanation || question.feedback || "")}</p></article>
 			</div>
 			<div class="qae-teacher-grid">
 				<section class="qae-criteria"><h3>${__("Evaluation Criteria (AI Recommendation)")}</h3>
-					<div class="qae-criteria-score"><span>${esc(question.evaluation || __("Requires Teacher Review"))}</span><b>${esc(question.confidence || 0)} ${__("confidence")}</b></div>
+					<div class="qae-criteria-score"><span>${esc(question.evaluation || __("Requires Teacher Review"))}</span><b>${question.confidence == null ? __('Not estimated') : `${Math.round(Number(question.confidence) * 100)}% ${__('grading confidence')}`}</b></div>
+					<p>${__('Answer type')}: ${esc(question.answer_type || 'text')} · ${__('Handwriting confidence')}: ${question.handwriting_confidence == null ? __('Not estimated') : `${Math.round(Number(question.handwriting_confidence) * 100)}%`} · ${__('Page')}: ${(question.page_references || []).map(esc).join(', ') || '—'}</p>
 					<p>${esc(question.explanation || "")}</p><div class="qae-flags">${(question.flags || []).map(flag => `<span>${esc(flag.replaceAll("_", " "))}</span>`).join("")}</div></section>
 				<section class="qae-teacher-review"><h3>✎ ${__("Teacher Review (Editable)")}</h3>
 					<label>${__("Final Marks")}<input class="qae-final-marks" type="number" min="0" max="${esc(question.maximum_marks)}" step="0.01" value="${esc(question.awarded_marks)}" ${isApproved ? "disabled" : ""}></label>
-					<label>${__("Teacher Comments")}<textarea class="qae-teacher-comments" rows="3" ${isApproved ? "disabled" : ""}>${esc(question.feedback || "")}</textarea></label>
+					<label>${__("Teacher Comments")}<textarea class="qae-teacher-comments" rows="3" ${isApproved ? "disabled" : ""}>${esc(question.teacher_feedback || "")}</textarea></label>
 					<div class="qae-save-actions"><button class="btn btn-default qae-save" ${isApproved ? "disabled" : ""}>${__("Save Changes")}</button><button class="btn btn-primary qae-save-approve" ${isApproved ? "disabled" : ""}>${__("Save & Approve")}</button></div>
 				</section>
 			</div>
@@ -210,6 +244,37 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 			captureCurrentQuestion();
 			state.questionIndex = Number($(this).data("index"));
 			renderReview();
+		});
+		root.find(".qae-page-thumb").on("click", function () {
+			const src = $(this).data("src");
+			const page = $(this).data("page");
+			const viewer = new frappe.ui.Dialog({
+				title: `${__('Answer Sheet Page')} ${page}`,
+				size: "large",
+				fields: [{fieldtype: "HTML", fieldname: "image"}],
+			});
+			viewer.$wrapper.addClass("qae-page-viewer");
+			viewer.fields_dict.image.$wrapper.html(`<div class="qae-page-viewer-stage"><img src="${esc(src)}" alt="${__('Answer sheet page')} ${esc(page)}" class="qae-page-viewer-image"></div>`);
+			viewer.fields_dict.image.$wrapper.on("click", ".qae-page-viewer-image", function () {
+				$(this).toggleClass("zoomed");
+				$(this).closest(".qae-page-viewer-stage").toggleClass("zoomed");
+			});
+			viewer.show();
+		});
+		root.find(".qae-retry-page-previews").on("click", () => startPagePreprocessing(review.name));
+		root.find(".qae-page-section").on("toggle", function () {
+			if (!this.open) {
+				if (state.pagesExpandedFor === review.name) state.pagesExpandedFor = null;
+				return;
+			}
+			state.pagesExpandedFor = review.name;
+			if (review.preprocessed_pages?.length) return;
+			if (["Queued", "Processing"].includes(review.preprocessing_status)) {
+				state.previewProcessingFor = review.name;
+				pollPagePreprocessing(review.name);
+			} else {
+				startPagePreprocessing(review.name);
+			}
 		});
 		root.find(".qae-prev, .qae-prev-bottom").on("click", () => changeQuestion(-1));
 		root.find(".qae-next, .qae-next-bottom").on("click", () => changeQuestion(1));
@@ -234,7 +299,7 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 		const question = state.review?.details?.questions?.[state.questionIndex];
 		if (!question || !state.dirtyQuestions.has(state.questionIndex)) return;
 		question.awarded_marks = root.find(".qae-final-marks").val();
-		question.feedback = root.find(".qae-teacher-comments").val();
+		question.teacher_feedback = root.find(".qae-teacher-comments").val();
 	}
 
 	function discardEditsThen(callback, onCancel) {
@@ -270,12 +335,18 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 	function refreshRoster(loadSelectedReview = true) {
 		const selectedPlan = plan();
 		if (!selectedPlan) {
+			state.cohort = null;
+			renderCohort();
 			state.roster = [];
 			state.selectedStudent = null;
 			state.review = null;
 			render();
 			return;
 		}
+		call("get_cohort_analysis", {assessment_plan: selectedPlan.name}, cohort => {
+			state.cohort = cohort;
+			renderCohort();
+		});
 		call("get_native_result_roster", {
 			assessment_plan: selectedPlan.name,
 			mode: selectedPlan.student_group ? "Entire Student Group" : "Assessment Roster",
@@ -310,6 +381,43 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 		});
 	}
 
+	function startPagePreprocessing(resultName) {
+		if (state.previewProcessingFor === resultName) return;
+		state.previewProcessingFor = resultName;
+		if (state.review?.name === resultName) {
+			state.review.preprocessing_status = "Queued";
+			renderReview();
+		}
+		call("prepare_native_answer_sheet_pages", {assessment_result: resultName}, () => {
+			pollPagePreprocessing(resultName);
+		}, () => {
+			state.previewProcessingFor = null;
+			if (state.review?.name === resultName) {
+				state.review.preprocessing_status = "Failed";
+				state.review.preprocessing_error = __("Could not start PDF preview processing.");
+				renderReview();
+			}
+		});
+	}
+
+	function pollPagePreprocessing(resultName) {
+		setTimeout(() => {
+			if (state.review?.name !== resultName) {
+				state.previewProcessingFor = null;
+				return;
+			}
+			call("get_native_result_review", {assessment_result: resultName}, review => {
+				state.review = review;
+				renderReview();
+				if (["Queued", "Processing"].includes(review.preprocessing_status)) {
+					pollPagePreprocessing(resultName);
+				} else {
+					state.previewProcessingFor = null;
+				}
+			});
+		}, 2500);
+	}
+
 	function selectStudent(studentId) {
 		if (state.selectedStudent === studentId) return;
 		discardEditsThen(() => {
@@ -336,7 +444,7 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 			return {
 				question_number: item.question_number,
 				awarded_marks: item.awarded_marks,
-				feedback: item.feedback,
+				teacher_feedback: item.teacher_feedback,
 			};
 		});
 		call("review_native_result", {
@@ -356,6 +464,10 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 	function runEvaluation(studentId) {
 		const selectedPlan = plan();
 		if (!selectedPlan) return;
+		if (!selectedPlan.custom_reference_answer_file) {
+			frappe.msgprint(__("Upload the official answers on the selected Assessment Plan before starting evaluation."));
+			return;
+		}
 		call("generate_native_evaluation", {
 			assessment_plan: selectedPlan.name,
 			mode: studentId
@@ -368,18 +480,21 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 		});
 	}
 
-	function uploadFile(file, studentId) {
+	function uploadFiles(files, studentId) {
 		if (!studentId) {
 			root.find(".qae-upload-result").text(__("Choose a student first."));
 			return;
 		}
-		call("upload_answer_sheet", {
+		call("upload_answer_sheets", {
 			assessment_plan: state.filters.assessment_plan,
 			student: studentId,
-			file_url: file.file_url,
-		}, () => {
-			root.find(".qae-upload-result").text(__("Answer sheet uploaded."));
-			notify(__("Answer sheet uploaded"));
+			file_urls: files.map(file => file.file_url),
+		}, result => {
+			const message = __("{0} files saved as a {1}-page answer sheet on Assessment Result {2}.", [
+				result.source_file_count, result.page_count, result.assessment_result,
+			]);
+			root.find(".qae-upload-result").text(message);
+			notify(__("Answer sheets uploaded"));
 			refreshRoster();
 		});
 	}
@@ -398,13 +513,23 @@ frappe.pages["ai-exam-evaluation"].on_page_load = function (wrapper) {
 			frappe.msgprint(__("The file uploader is unavailable. Refresh the page and try again."));
 			return;
 		}
-		new frappe.ui.FileUploader({
-			dialog_title: isZip ? __("Bulk Upload Answer Sheets (ZIP)") : __("Upload Answer Sheet"),
-			allow_multiple: false,
+		let uploader;
+		const uploadedFiles = [];
+		const studentId = state.selectedStudent;
+		uploader = new frappe.ui.FileUploader({
+			dialog_title: isZip ? __("Bulk Upload Answer Sheets (ZIP)") : __("Upload Multiple Answer Sheets"),
+			allow_multiple: !isZip,
+			allow_toggle_private: false,
+			make_attachments_public: false,
+			upload_notes: isZip ? "" : __("Select all files for this student's answer sheet. They will be combined in selection order and replace the current answer sheet."),
 			restrictions: {allowed_file_types: isZip ? [".zip"] : [".pdf", ".png", ".jpg", ".jpeg"]},
 			on_success(file) {
 				if (!isZip) {
-					uploadFile(file, state.selectedStudent);
+					uploadedFiles.push(file);
+					if (uploadedFiles.length === uploader.uploader.files.length) {
+						uploader.dialog && uploader.dialog.hide();
+						uploadFiles(uploadedFiles, studentId);
+					}
 					return;
 				}
 				call("bulk_upload_answer_sheets", {

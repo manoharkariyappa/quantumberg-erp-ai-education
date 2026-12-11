@@ -136,7 +136,7 @@ def retrieve_course_chunks(course, query, limit=8):
 				_ensure_table(cursor, table_name)
 				cursor.execute(
 					f"""
-					SELECT chapter, topic, page_number, content,
+					SELECT id, chapter, topic, page_number, content,
 						1 - (embedding <=> %s::vector) AS similarity
 					FROM {SCHEMA_NAME}.{table_name}
 					WHERE course = %s AND embedding_model = %s
@@ -154,11 +154,12 @@ def retrieve_course_chunks(course, query, limit=8):
 				rows = cursor.fetchall()
 		return [
 			{
-				"chapter": row[0],
-				"topic": row[1],
-				"page_number": row[2],
-				"content": row[3],
-				"similarity": round(float(row[4]), 4),
+				"chunk_id": row[0],
+				"chapter": row[1],
+				"topic": row[2],
+				"page_number": row[3],
+				"content": row[4],
+				"similarity": round(float(row[5]), 4),
 			}
 			for row in rows
 		]

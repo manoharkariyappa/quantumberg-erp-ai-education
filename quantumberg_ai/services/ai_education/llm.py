@@ -44,11 +44,14 @@ def _retry_after(response):
 	except (AttributeError, TypeError, ValueError):
 		header_value = "0"
 	try:
-		return min(30.0, max(0.0, float(header_value)))
+		header_delay = min(30.0, max(0.0, float(header_value)))
+		if header_delay > 0:
+			return header_delay
 	except (TypeError, ValueError):
-		body = getattr(response, "text", "") or ""
-		match = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*s", body, re.IGNORECASE)
-		return min(30.0, float(match.group(1))) if match else 0.0
+		pass
+	body = getattr(response, "text", "") or ""
+	match = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*s", body, re.IGNORECASE)
+	return min(30.0, float(match.group(1))) if match else 0.0
 
 
 def _provider():
@@ -190,9 +193,10 @@ def generate_json(
 	max_completion_tokens=None,
 	parts=None,
 	reasoning_effort=None,
+	model=None,
 ):
 	doc, api_key = _provider()
-	model = _model(doc)
+	model = str(model or _model(doc)).strip()
 	if max_completion_tokens is None:
 		max_completion_tokens = get_max_completion_tokens()
 	if doc.provider_name == "Google AI Studio":

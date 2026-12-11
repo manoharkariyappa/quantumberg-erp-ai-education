@@ -122,10 +122,10 @@ class TestAIEducationIntegration(FrappeTestCase):
 		self.assertEqual(question["student_answer"], "(c) 100°C")
 		self.assertEqual(question["reference_answer"], "(c) 100°C")
 
-	def test_reference_answers_are_required_before_any_ai_grading(self):
+	def test_uploaded_answer_is_required_before_ai_grading(self):
 		with (
 			patch("quantumberg_ai.services.ai_education.native_workflow.generate_json") as generate_json,
-			self.assertRaisesRegex(ProviderError, "No uploaded reference answer"),
+			self.assertRaisesRegex(ProviderError, "No uploaded official answer"),
 		):
 			native_workflow._evaluate_question(
 				"COURSE-1",
@@ -138,8 +138,38 @@ class TestAIEducationIntegration(FrappeTestCase):
 				{"student_answer": "An answer", "ocr_confidence": 0.9},
 				[],
 			)
-
 		generate_json.assert_not_called()
+
+	def test_teacher_comments_are_stored_separately_from_ai_feedback(self):
+		result = frappe._dict(
+			name="RESULT-1",
+			custom_ai_evaluation_status="Pending Review",
+			custom_ai_requires_moderation=0,
+			custom_ai_evaluation_details=json.dumps({
+				"questions": [{
+					"question_number": "1",
+					"maximum_marks": 4,
+					"awarded_marks": 2,
+					"feedback": "AI explanation for two deducted marks.",
+					"ai_feedback": "AI explanation for two deducted marks.",
+					"teacher_feedback": "",
+				}],
+			}),
+		)
+		with (
+			patch("quantumberg_ai.services.ai_education.native_workflow.require_teacher"),
+			patch("quantumberg_ai.services.ai_education.native_workflow.check_doc", side_effect=lambda doc, _permission: doc),
+			patch("quantumberg_ai.services.ai_education.native_workflow.frappe.get_doc", return_value=result),
+			patch("quantumberg_ai.services.ai_education.native_workflow.frappe.db.set_value") as set_value,
+		):
+			native_workflow.review_result(
+				"RESULT-1",
+				question_changes=[{"question_number": "1", "awarded_marks": 3, "teacher_feedback": "Teacher accepted another point."}],
+			)
+		details = json.loads(set_value.call_args.args[2]["custom_ai_evaluation_details"])
+		question = details["questions"][0]
+		self.assertEqual(question["ai_feedback"], "AI explanation for two deducted marks.")
+		self.assertEqual(question["teacher_feedback"], "Teacher accepted another point.")
 
 	@patch("quantumberg_ai.services.ai_education.native_workflow.extract_document_text")
 	@patch("quantumberg_ai.services.ai_education.native_workflow.validate_upload", return_value=(".txt", "text/plain"))
@@ -478,7 +508,7 @@ class TestAIEducationIntegration(FrappeTestCase):
 		self.assertEqual(enqueue.call_args.kwargs["queue"], "default")
 		set_value.assert_called_once()
 
-	def test_answer_is_graded_against_uploaded_reference_without_replacing_it(self):
+	def test_answer_is_graded_against_uploaded_assessment_plan_answers(self):
 		def grading_response(marks):
 			return {
 				"sufficient_reference_support": True,
@@ -490,10 +520,10 @@ class TestAIEducationIntegration(FrappeTestCase):
 				"feedback": "Review the answer.",
 			}
 
-		with patch(
-			"quantumberg_ai.services.ai_education.native_workflow.generate_json",
-			side_effect=[grading_response(3), grading_response(3)],
-		) as generate_json:
+		with (
+			patch("quantumberg_ai.services.ai_education.vector_store.retrieve_course_chunks", return_value=[{"topic": "Concepts", "content": "Supplemental course evidence", "page_number": 1}]),
+			patch("quantumberg_ai.services.ai_education.native_workflow.generate_json", return_value=grading_response(3)) as generate_json,
+		):
 			result = native_workflow._evaluate_question(
 				"COURSE-1",
 				{
@@ -511,8 +541,9 @@ class TestAIEducationIntegration(FrappeTestCase):
 		self.assertEqual(result["awarded_marks"], 3)
 		self.assertEqual(result["reference_answer"], "Official uploaded answer")
 		self.assertIn("Official uploaded answer", generate_json.call_args_list[0].args[0])
+		self.assertIn("Supplemental course evidence", generate_json.call_args_list[0].args[0])
 		self.assertNotIn("AI-generated replacement", generate_json.call_args_list[0].args[0])
-		self.assertNotIn("insufficient_reference_support", result["flags"])
+		self.assertNotIn("insufficient_uploaded_answer_support", result["flags"])
 
 	def test_schema_echo_is_retried_with_concrete_json_field_instructions(self):
 		valid_response = {
@@ -608,58 +639,32 @@ class TestAIEducationIntegration(FrappeTestCase):
 		self.assertEqual(generate_json.call_count, 2)
 		self.assertEqual(result["awarded_marks"], 2)
 
-	def test_question_scores_are_verified_and_disagreements_are_re_evaluated(self):
-		def grading_response(marks):
-			return {
-				"sufficient_reference_support": True,
-				"evaluation": "Partially Correct",
-				"awarded_marks": marks,
-				"confidence": 0.5,
-				"explanation": f"Uploaded reference supports {marks} marks.",
-				"feedback": "Review the reference comparison.",
-			}
-
+	def test_low_grading_confidence_is_flagged_without_fabricated_verification(self):
+		response = {
+			"sufficient_reference_support": True,
+			"evaluation": "Partially Correct",
+			"awarded_marks": 3,
+			"confidence": 0.5,
+			"explanation": "Some points are supported.",
+			"feedback": "Review this answer.",
+		}
 		question = {
-			"question_number": "1",
-			"question_type": "Short answer",
-			"question_text": "Explain the concept.",
-			"maximum_marks": 4,
+			"question_number": "1", "question_type": "Short answer",
+			"question_text": "Explain the concept.", "maximum_marks": 4,
 		}
 		answer = {"student_answer": "An answer", "ocr_confidence": 0.9}
-		official_answer = "Matter can change state when temperature or pressure changes."
-		with patch(
-			"quantumberg_ai.services.ai_education.native_workflow.generate_json",
-			side_effect=[grading_response(3), grading_response(3.5)],
-		) as generate_json:
-			agreed = native_workflow._evaluate_question(
-				"COURSE-1", question, answer, [], reference_answer=official_answer
+		with (
+			patch("quantumberg_ai.services.ai_education.vector_store.retrieve_course_chunks", return_value=[{"topic": "Concept", "content": "Course syllabus evidence", "page_number": 1}]),
+			patch("quantumberg_ai.services.ai_education.native_workflow.generate_json", return_value=response) as generate_json,
+		):
+			result = native_workflow._evaluate_question(
+				"COURSE-1", question, answer, [], reference_answer="Course answer"
 			)
-
-		self.assertEqual(generate_json.call_count, 2)
-		self.assertEqual(agreed["primary_marks"], 3)
-		self.assertEqual(agreed["verification_marks"], 3.5)
-		self.assertEqual(agreed["awarded_marks"], 3.25)
-		self.assertNotIn("evaluation_disagreement", agreed["flags"])
-		self.assertEqual(agreed["reference_answer"], official_answer)
-		self.assertEqual(agreed["syllabus_sources"], [])
-		for call in generate_json.call_args_list:
-			self.assertIn(official_answer, call.args[0])
-			self.assertIn("accept equivalent wording", call.args[0].lower())
-
-		with patch(
-			"quantumberg_ai.services.ai_education.native_workflow.generate_json",
-			side_effect=[grading_response(4), grading_response(0), grading_response(2.5)],
-		) as generate_json:
-			disagreed = native_workflow._evaluate_question(
-				"COURSE-1", question, answer, [], reference_answer=official_answer
-			)
-
-		self.assertEqual(generate_json.call_count, 3)
-		self.assertEqual(disagreed["awarded_marks"], 2.5)
-		self.assertIn("evaluation_disagreement", disagreed["flags"])
-		self.assertIn("requires_teacher_review", disagreed["flags"])
-		for call in generate_json.call_args_list:
-			self.assertIn(official_answer, call.args[0])
+		self.assertEqual(generate_json.call_count, 1)
+		self.assertEqual(result["awarded_marks"], 3)
+		self.assertTrue(result["teacher_review_required"])
+		self.assertIn("low_grading_confidence", result["flags"])
+		self.assertEqual(result["confidence"], 0.5)
 
 	def test_class9_science_saved_answers_get_concept_specific_deduction_feedback(self):
 		responses = [

@@ -9,12 +9,14 @@ import re
 import zipfile
 
 import frappe
+from pypdf import PdfReader, PdfWriter
 from frappe.utils import cint, flt, now
 from frappe.utils.file_manager import save_file
 
 from . import evaluation as evaluation_service
 from . import ingestion as ingestion_service
 from . import native_workflow
+from . import preprocessing as preprocessing_service
 from . import question_paper as paper_service
 from . import retrieval
 from .documents import get_file_document, validate_upload
@@ -195,6 +197,7 @@ def get_filter_options():
 				"maximum_assessment_score",
 				"custom_question_paper",
 				"custom_question_paper_status",
+				"custom_reference_answer_file",
 			],
 			order_by="schedule_date desc",
 			limit_page_length=500,
@@ -329,9 +332,115 @@ def upload_answer_sheet(
 		"custom_ai_reviewed_on": None,
 		"custom_ai_evaluated_on": None,
 		"custom_ai_review_mode": None,
+		"custom_ai_preprocessed_pages": None,
+		"custom_ai_preprocessing_status": "Not Started",
+		"custom_ai_preprocessing_error": None,
 	}
 	frappe.db.set_value("Assessment Result", doc.name, values)
 	return {"status": "uploaded", "assessment_result": doc.name}
+
+
+@frappe.whitelist()
+def upload_answer_sheets(assessment_result=None, file_urls=None, assessment_plan=None, student=None):
+	"""Combine multiple PDF/image files into the answer sheet on one Assessment Result."""
+
+	require_teacher()
+	if isinstance(file_urls, str):
+		file_urls = frappe.parse_json(file_urls)
+	file_urls = list(file_urls or [])
+	if not file_urls:
+		frappe.throw("Select at least one PDF or image answer sheet.")
+	if len(file_urls) > 30:
+		frappe.throw("You can upload at most 30 answer sheet files at once.")
+
+	if assessment_result:
+		result = check_doc(frappe.get_doc("Assessment Result", assessment_result), "write")
+		if assessment_plan and result.assessment_plan != assessment_plan:
+			frappe.throw("The Assessment Result does not belong to the selected Assessment Plan.")
+		if student and result.student != student:
+			frappe.throw("The Assessment Result does not belong to the selected Student.")
+	else:
+		if not assessment_plan or not student:
+			frappe.throw("Select a Student Assessment Result, or provide both Assessment Plan and Student.")
+		result = _get_or_create_native_result(assessment_plan, student)
+
+	writer = PdfWriter()
+	total_bytes = 0
+	source_file_docs = []
+	for file_url in file_urls:
+		file_doc = get_file_document(file_url)
+		source_file_docs.append(file_doc)
+		data = file_doc.get_content()
+		if isinstance(data, str):
+			data = data.encode("utf-8")
+		extension, _mime_type = validate_upload(file_doc.file_name, data)
+		if extension not in (".pdf", ".png", ".jpg", ".jpeg"):
+			frappe.throw("Answer sheets must be PDF, PNG or JPEG files.")
+		total_bytes += len(data)
+		if total_bytes > 100 * 1024 * 1024:
+			frappe.throw("The combined answer sheets exceed the 100 MB limit.")
+		if extension == ".pdf":
+			try:
+				reader = PdfReader(io.BytesIO(data), strict=True)
+				if reader.is_encrypted:
+					frappe.throw(f"Remove the password from {file_doc.file_name} before uploading.")
+				for page in reader.pages:
+					writer.add_page(page)
+			except Exception as exc:
+				if isinstance(exc, frappe.ValidationError):
+					raise
+				frappe.throw(f"Could not read {file_doc.file_name} as a PDF.")
+		else:
+			try:
+				from PIL import Image
+
+				image = Image.open(io.BytesIO(data)).convert("RGB")
+				image_pdf = io.BytesIO()
+				image.save(image_pdf, format="PDF")
+				reader = PdfReader(io.BytesIO(image_pdf.getvalue()))
+				for page in reader.pages:
+					writer.add_page(page)
+			except Exception:
+				frappe.throw(f"Could not read {file_doc.file_name} as an image.")
+
+	if not writer.pages:
+		frappe.throw("The selected files do not contain any answer sheet pages.")
+	merged = io.BytesIO()
+	writer.write(merged)
+	attached_file = save_file(
+		f"{result.student or result.name}-answer-sheets.pdf",
+		merged.getvalue(),
+		"Assessment Result",
+		result.name,
+		is_private=1,
+	)
+	for source_file in source_file_docs:
+		frappe.db.set_value("File", source_file.name, {
+			"attached_to_doctype": "Assessment Result",
+			"attached_to_name": result.name,
+		})
+	frappe.db.set_value("Assessment Result", result.name, {
+		"custom_answer_sheet": attached_file.file_url,
+		"custom_ai_evaluation_status": "Not Started",
+		"custom_ai_review_question_count": 0,
+		"custom_ai_marks": 0,
+		"custom_ai_total_marks": 0,
+		"custom_ai_percentage": 0,
+		"custom_ai_feedback": None,
+		"custom_ai_evaluation_details": None,
+		"custom_ai_error": None,
+		"custom_ai_job_id": None,
+		"custom_ai_reviewed_by": None,
+		"custom_ai_reviewed_on": None,
+		"custom_ai_evaluated_on": None,
+		"custom_ai_review_mode": None,
+		"custom_ai_preprocessed_pages": None,
+		"custom_ai_preprocessing_status": "Not Started",
+		"custom_ai_preprocessing_error": None,
+	})
+	return {"status": "uploaded", "assessment_result": result.name,
+		"file_url": attached_file.file_url, "source_file_count": len(file_urls),
+		"page_count": len(writer.pages)}
 
 
 def _get_or_create_native_result(assessment_plan, student):
@@ -490,6 +599,9 @@ def bulk_upload_answer_sheets(assessment_plan, file_url):
 				"custom_ai_reviewed_on": None,
 				"custom_ai_evaluated_on": None,
 				"custom_ai_review_mode": None,
+				"custom_ai_preprocessed_pages": None,
+				"custom_ai_preprocessing_status": "Not Started",
+				"custom_ai_preprocessing_error": None,
 			},
 		)
 		uploaded.append({"student": student_name, "assessment_result": result.name})
@@ -562,8 +674,21 @@ def get_native_result_roster(assessment_plan, mode, student=None):
 
 
 @frappe.whitelist()
+def get_cohort_analysis(assessment_plan):
+	require_teacher()
+	return native_workflow.get_cohort_analysis(assessment_plan)
+
+
+@frappe.whitelist()
 def get_native_result_review(assessment_result):
 	return native_workflow.get_result_review(assessment_result)
+
+
+@frappe.whitelist()
+def prepare_native_answer_sheet_pages(assessment_result):
+	require_teacher()
+	check_doc(frappe.get_doc("Assessment Result", assessment_result), "write")
+	return preprocessing_service.enqueue_assessment_result_preprocessing(assessment_result)
 
 
 @frappe.whitelist()
@@ -586,10 +711,12 @@ __all__ = [
 	"generate_questions",
 	"get_assessment_plan_context",
 	"get_evaluation",
+	"get_cohort_analysis",
 	"get_filter_options",
 	"get_students_for_assessment_plan",
 	"get_native_result_review",
 	"get_native_result_roster",
+	"prepare_native_answer_sheet_pages",
 	"knowledge_base",
 	"process_answer_sheet",
 	"process_course_syllabus",
@@ -604,6 +731,7 @@ __all__ = [
 	"bulk_upload_answer_sheets",
 	"syllabus_status",
 	"upload_answer_sheet",
+	"upload_answer_sheets",
 	"upload_question_paper",
 	"upload_syllabus",
 ]
